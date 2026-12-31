@@ -1,0 +1,53 @@
+{
+  "host": "127.0.0.1",
+  "port": 8791,
+  "upstreamBase": "https://opencode.ai/inference/openai/v1",
+  "upstreamAuth": "public",
+  "clientApiKey": "",
+  "clientApiKeyFile": "",
+  "uaOverride": "",
+  "clientVersion": "2.6.7",
+  "sessionMode": "per-request",
+  "sessionRotateSeconds": 1800,
+  "modelsTtlSeconds": 600,
+  "timeoutMs": 120000,
+  "minIntervalMs": 350,
+  "maxAttempts": 2,
+  "retryOn429": true,
+  "debug": false,
+  "env": {
+    "cwd": "/root",
+    "platform": "linux",
+    "isGitRepo": "no"
+  },
+  "foxyproxy": {
+    "enabled": true,
+    "paths": ["data/foxyproxy.json"],
+    "log": false,
+    "hostAliases": {}
+  },
+  "warp": {
+    "enabled": false,
+    "poolSize": 2,
+    "stack": "ipv6",
+    "wireproxyPath": "",
+    "endpoint": "",
+    "apiBase": "",
+    "probeUrl": "",
+    "acquireTimeoutMs": 20000,
+    "quotaWindowMs": 180000,
+    "quotaThreshold": 5,
+    "sessionBreakerWindowMs": 60000,
+    "sessionPenaltyMs": 60000,
+    "sessionBreakerMaxMs": 300000,
+    "defaultCooldownMs": 1800000,
+    "abuseCooldownMs": 900000,
+    "refillDelayMs": 5000,
+    "maintenanceMs": 30000,
+    "registrationBackoffMs": 1000,
+    "registrationMaxAttempts": 3,
+    "probeTimeoutMs": 15000,
+    "startupTimeoutMs": 12000,
+    "failureThreshold": 3
+  }
+}

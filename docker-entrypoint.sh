@@ -1,0 +1,19 @@
+#!/bin/sh
+set -eu
+state_dir="${BUNBUN_STATE_DIR:-/var/lib/bunbun}"
+key_file="${API_KEY_FILE:-${state_dir}/api-key}"
+if [ ! -s "$key_file" ]; then
+  mkdir -p "$(dirname "$key_file")"
+  old_umask="$(umask)"
+  umask 077
+  if [ -n "${API_KEY:-}" ]; then
+    printf '%s\n' "$API_KEY" > "$key_file"
+  else
+    key="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+    printf '%s\n' "$key" > "$key_file"
+  fi
+  umask "$old_umask"
+fi
+chmod 600 "$key_file" 2>/dev/null || true
+export API_KEY_FILE="$key_file"
+exec /usr/local/bin/bunbun "$@"

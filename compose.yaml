@@ -1,0 +1,78 @@
+name: bunbun
+services:
+  bunbun:
+    build: { context: ., target: runtime }
+    image: bunbun:1.5.0
+    restart: unless-stopped
+    environment:
+      HOST: 0.0.0.0
+      PORT: "8791"
+      WARP_ENABLED: "false"
+      FOXYPROXY_ENABLED: "${FOXYPROXY_ENABLED:-true}"
+      FOXYPROXY_PATHS: "${FOXYPROXY_PATHS:-/data/foxyproxy.json}"
+      PROXY_DEBUG: "1"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports: ["127.0.0.1:8791:8791"]
+    volumes:
+      - bunbun_state:/var/lib/bunbun
+      - ./data:/data:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8791/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+  config-init-direct:
+    image: oven/bun:1.5.0-alpine
+    depends_on:
+      bunbun: { condition: service_healthy }
+    volumes:
+      - bunbun_state:/state:ro
+      - ./data/direct:/out
+      - ./scripts/generate-opencode-config.mjs:/opt/generate-opencode-config.mjs:ro
+    entrypoint: ["bun", "/opt/generate-opencode-config.mjs"]
+    command: ["--url", "http://bunbun:8791", "--out", "/out/opencode.json", "--provider", "bunbun", "--key-source", "/state/api-key", "--key-file", "/out/bunbun.key", "--provider-base-url", "http://127.0.0.1:8791/v1", "--provider-name", "bunbun (Docker direct)"]
+    restart: "no"
+  bunbun-warp:
+    profiles: ["warp"]
+    build: { context: ., target: runtime }
+    image: bunbun:1.5.0
+    restart: unless-stopped
+    environment:
+      HOST: 0.0.0.0
+      PORT: "8791"
+      WARP_ENABLED: "true"
+      WARP_POOL_SIZE: "${WARP_POOL_SIZE:-2}"
+      WARP_STACK: ipv6
+      WARP_WIREPROXY_PATH: /usr/local/bin/wireproxy
+      FOXYPROXY_ENABLED: "${FOXYPROXY_ENABLED:-true}"
+      FOXYPROXY_PATHS: "${FOXYPROXY_PATHS:-/data/foxyproxy.json}"
+      PROXY_DEBUG: "1"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports: ["127.0.0.1:8792:8791"]
+    volumes:
+      - bunbun_warp_state:/var/lib/bunbun
+      - ./data:/data:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8791/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+  config-init-warp:
+    profiles: ["warp"]
+    image: oven/bun:1.5.0-alpine
+    depends_on:
+      bunbun-warp: { condition: service_healthy }
+    volumes:
+      - bunbun_warp_state:/state:ro
+      - ./data/warp:/out
+      - ./scripts/generate-opencode-config.mjs:/opt/generate-opencode-config.mjs:ro
+    entrypoint: ["bun", "/opt/generate-opencode-config.mjs"]
+    command: ["--url", "http://bunbun-warp:8791", "--out", "/out/opencode.json", "--provider", "bunbun-warp", "--key-source", "/state/api-key", "--key-file", "/out/bunbun-warp.key", "--provider-base-url", "http://127.0.0.1:8792/v1", "--provider-name", "bunbun (Docker WARP)"]
+    restart: "no"
+volumes:
+  bunbun_state:
+  bunbun_warp_state:

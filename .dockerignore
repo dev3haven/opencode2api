@@ -1,0 +1,14 @@
+.git
+.github
+.vscode
+.idea
+node_modules
+dist
+bin
+data
+*.test.js
+*.md
+*.log
+*.pid
+*.key
+.env

@@ -1,0 +1,24 @@
+# Local secrets and tokens
+.github-token
+.github-token.*
+.env
+.env.*
+*.key
+
+# Generated runtime data and build output
+data/
+dist/
+bin/
+node_modules/
+coverage/
+proxy.log
+proxy.err.log
+proxy.pid
+*.log
+*.pid
+
+# Local editor and OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

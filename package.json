@@ -1,0 +1,17 @@
+{
+  "name": "bunbun-opencode-proxy",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "OpenCode free-tier proxy with optional Cloudflare WARP egress pool",
+  "engines": {
+    "bun": ">=1.5.0"
+  },
+  "scripts": {
+    "start": "bun bun.js",
+    "test": "bun test",
+    "build": "bun scripts/build-binary.mjs",
+    "install-wireproxy": "bun scripts/install-wireproxy.mjs",
+    "generate-config": "bun scripts/generate-opencode-config.mjs"
+  }
+}
