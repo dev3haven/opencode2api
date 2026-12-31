@@ -8,7 +8,7 @@ RUN bun scripts/build-binary.mjs --out dist/bunbun --no-aux
 
 FROM oven/bun:1.5.0-alpine AS runtime
 LABEL org.opencontainers.image.source="https://github.com/dev3haven/opencode2api"
-ENV NODE_ENV=production HOST=0.0.0.0 PORT=8791 WARP_WIREPROXY_PATH=/usr/local/bin/wireproxy
+ENV NODE_ENV=production HOST=0.0.0.0 PORT=47821 WARP_WIREPROXY_PATH=/usr/local/bin/wireproxy
 WORKDIR /app
 RUN --mount=type=cache,target=/etc/apk/cache,sharing=locked apk add ca-certificates tar \
     && addgroup -S -g 1001 bunbun \
@@ -24,5 +24,5 @@ RUN bun /tmp/install-wireproxy.mjs --output /usr/local/bin/wireproxy --force \
     && rm /tmp/install-wireproxy.mjs \
     && chmod 755 /usr/local/bin/bunbun /usr/local/bin/docker-entrypoint.sh /usr/local/bin/wireproxy
 USER 1001:1001
-EXPOSE 8791
+EXPOSE 47821
 ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]

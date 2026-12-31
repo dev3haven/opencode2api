@@ -1,6 +1,6 @@
 {
   "host": "127.0.0.1",
-  "port": 8791,
+  "port": 47821,
   "upstreamBase": "https://opencode.ai/inference/openai/v1",
   "upstreamAuth": "public",
   "clientApiKey": "",

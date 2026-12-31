@@ -142,7 +142,7 @@ export function loadConfig(env = process.env, options = {}) {
     ? envValue('PROXY_DEBUG') === '1'
     : (envValue('DEBUG_REQUESTS') !== undefined ? envValue('DEBUG_REQUESTS') === '1' : parseBoolean(file.debug, false))
   const host = envValue('HOST') ?? file.host ?? '127.0.0.1'
-  const port = parseInteger(envValue('PORT'), parseInteger(file.port, 8791, 1), 1)
+  const port = parseInteger(envValue('PORT'), parseInteger(file.port, 47821, 1), 1)
   const upstreamBase = String(
     envValue('OPENCODE_BASE') ?? envValue('UPSTREAM_BASE') ?? file.upstreamBase ?? 'https://opencode.ai/inference/openai/v1',
   ).replace(/\/+$/, '')

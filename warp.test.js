@@ -419,6 +419,7 @@ function sseResponse() {
 describe('config loading for warp', () => {
   test('default config has warp disabled and expected pool defaults', () => {
     const cfg = loadConfig({})
+    expect(cfg.port).toBe(47821)
     expect(cfg.warp.enabled).toBe(false)
     expect(cfg.warp.size).toBe(2)
     expect(cfg.warp.stack).toBe('ipv6')

@@ -112,7 +112,7 @@ function chatChunk(delta, finish = null, extra = {}) {
 
 function post(handler, path, body, headers = {}) {
   return handler(
-    new Request(`http://localhost:8791${path}`, {
+    new Request(`http://localhost:47821${path}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', ...headers },
       body: typeof body === 'string' ? body : JSON.stringify(body),
@@ -578,12 +578,12 @@ describe('models endpoint and diagnostics', () => {
   test('filters zero-cost chat models, caches the result, and supports model lookup', async () => {
     const mock = mockFetch(() => new Response(JSON.stringify(catalog), { status: 200, headers: { 'content-type': 'application/json' } }))
     const handler = createHandler(makeConfig(), mock.fn)
-    const response = await handler(new Request('http://localhost:8791/v1/models'))
+    const response = await handler(new Request('http://localhost:47821/v1/models'))
     expect(response.status).toBe(200)
     const payload = await response.json()
     expect(payload.object).toBe('list')
     expect(payload.data.map((model) => model.id)).toEqual(['free-chat', 'free-responses'])
-    const second = await handler(new Request('http://localhost:8791/v1/models'))
+    const second = await handler(new Request('http://localhost:47821/v1/models'))
     expect(second.status).toBe(200)
     expect(mock.calls).toHaveLength(1)
     expect(mock.calls[0].url).toBe('https://upstream.test/v1/models')
@@ -592,17 +592,17 @@ describe('models endpoint and diagnostics', () => {
     expect(mock.calls[0].init.headers['x-opencode-session']).toMatch(/^ses_[0-9a-f]{12}[0-9A-Za-z]{14}$/)
     expect(mock.calls[0].init.headers['x-opencode-request']).toBeUndefined()
 
-    const found = await handler(new Request('http://localhost:8791/v1/models/free-chat'))
+    const found = await handler(new Request('http://localhost:47821/v1/models/free-chat'))
     expect(found.status).toBe(200)
     expect((await found.json()).id).toBe('free-chat')
-    const missing = await handler(new Request('http://localhost:8791/v1/models/paid-chat'))
+    const missing = await handler(new Request('http://localhost:47821/v1/models/paid-chat'))
     expect(missing.status).toBe(404)
   })
 
   test('falls back to the built-in free model list when upstream models fail', async () => {
     const mock = mockFetch(() => new Response('unavailable', { status: 503, headers: { 'content-type': 'text/plain' } }))
     const handler = createHandler(makeConfig(), mock.fn)
-    const response = await handler(new Request('http://localhost:8791/v1/models'))
+    const response = await handler(new Request('http://localhost:47821/v1/models'))
     expect(response.status).toBe(200)
     const payload = await response.json()
     expect(payload.data).toHaveLength(10)
@@ -616,10 +616,10 @@ describe('models endpoint and diagnostics', () => {
       throw new Error('upstream should not be called')
     })
     const handler = createHandler(makeConfig(), mock.fn)
-    const health = await handler(new Request('http://localhost:8791/health'))
+    const health = await handler(new Request('http://localhost:47821/health'))
     expect(health.status).toBe(200)
     expect((await health.json()).ok).toBe(true)
-    const session = await handler(new Request('http://localhost:8791/__session'))
+    const session = await handler(new Request('http://localhost:47821/__session'))
     expect(session.status).toBe(200)
     const payload = await session.json()
     expect(payload.sample_session_id).toMatch(/^ses_[0-9a-f]{12}[0-9A-Za-z]{14}$/)
@@ -641,24 +641,24 @@ describe('client validation and authentication', () => {
     expect(arrayBody.status).toBe(400)
     const noModel = await post(handler, '/v1/chat/completions', { messages: [] })
     expect(noModel.status).toBe(400)
-    const missing = await handler(new Request('http://localhost:8791/v1/unknown'))
+    const missing = await handler(new Request('http://localhost:47821/v1/unknown'))
     expect(missing.status).toBe(404)
-    const options = await handler(new Request('http://localhost:8791/v1/chat/completions', { method: 'OPTIONS' }))
+    const options = await handler(new Request('http://localhost:47821/v1/chat/completions', { method: 'OPTIONS' }))
     expect(options.status).toBe(204)
   })
 
   test('optional client API key protects model and completion routes', async () => {
     const mock = mockFetch(() => new Response(JSON.stringify(catalogPayload()), { status: 200, headers: { 'content-type': 'application/json' } }))
     const handler = createHandler(makeConfig({ clientApiKey: 'secret-token' }), mock.fn)
-    const unauthorized = await handler(new Request('http://localhost:8791/v1/models'))
+    const unauthorized = await handler(new Request('http://localhost:47821/v1/models'))
     expect(unauthorized.status).toBe(401)
-    const health = await handler(new Request('http://localhost:8791/health'))
+    const health = await handler(new Request('http://localhost:47821/health'))
     expect(health.status).toBe(200)
     const withBearer = await handler(
-      new Request('http://localhost:8791/v1/models', { headers: { authorization: 'Bearer secret-token' } }),
+      new Request('http://localhost:47821/v1/models', { headers: { authorization: 'Bearer secret-token' } }),
     )
     expect(withBearer.status).toBe(200)
-    const withApiKey = await handler(new Request('http://localhost:8791/v1/models', { headers: { 'x-api-key': 'secret-token' } }))
+    const withApiKey = await handler(new Request('http://localhost:47821/v1/models', { headers: { 'x-api-key': 'secret-token' } }))
     expect(withApiKey.status).toBe(200)
   })
 })

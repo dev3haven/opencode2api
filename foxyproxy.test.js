@@ -404,7 +404,7 @@ describe('WarpPool static FoxyProxy routes', () => {
       }
       const handler = createHandler(config, upstreamFetch, { autoStart: true })
       try {
-        const request = new Request('http://127.0.0.1:8791/v1/chat/completions', {
+        const request = new Request('http://127.0.0.1:47821/v1/chat/completions', {
           method: 'POST',
           headers: {
             'content-type': 'application/json',
@@ -469,7 +469,7 @@ describe('WarpPool static FoxyProxy routes', () => {
       }
       const handler = createHandler(config, upstreamFetch, { autoStart: true })
       try {
-        const request = new Request('http://127.0.0.1:8791/v1/chat/completions', {
+        const request = new Request('http://127.0.0.1:47821/v1/chat/completions', {
           method: 'POST',
           headers: {
             'content-type': 'application/json',
@@ -527,7 +527,7 @@ describe('WarpPool static FoxyProxy routes', () => {
       }
       const handler = createHandler(config, upstreamFetch, { autoStart: true })
       try {
-        const request = new Request('http://127.0.0.1:8791/v1/chat/completions', {
+        const request = new Request('http://127.0.0.1:47821/v1/chat/completions', {
           method: 'POST',
           headers: {
             'content-type': 'application/json',

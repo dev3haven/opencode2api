@@ -6,7 +6,7 @@ const RESPONSES_PACKAGE = '@opencode/ai/providers/openai-compatible/responses'
 
 function parseArgs(argv) {
   const options = {
-    url: process.env.BUNBUN_URL || 'http://127.0.0.1:8791',
+    url: process.env.BUNBUN_URL || 'http://127.0.0.1:47821',
     provider: process.env.BUNBUN_PROVIDER || 'bunbun',
     out: process.env.BUNBUN_OPENCODE_OUT || 'opencode.json',
     keySource: '',

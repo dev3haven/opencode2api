@@ -9,7 +9,7 @@ $bunJs = Join-Path $root 'bun.js'
 $pidFile = Join-Path $root 'proxy.pid'
 $outLog = Join-Path $root 'proxy.log'
 $errLog = Join-Path $root 'proxy.err.log'
-$healthUrl = 'http://127.0.0.1:8791/health'
+$healthUrl = 'http://127.0.0.1:47821/health'
 
 function Get-ProxyPid {
     if (Test-Path $pidFile) {
@@ -84,7 +84,7 @@ Set-Content -Path $pidFile -Value $process.Id -Encoding ascii
 for ($i = 0; $i -lt 30; $i++) {
     Start-Sleep -Milliseconds 300
     if (Test-Healthy) {
-        Write-Output "bunbun proxy started (pid $($process.Id)) at http://127.0.0.1:8791"
+        Write-Output "bunbun proxy started (pid $($process.Id)) at http://127.0.0.1:47821"
         exit 0
     }
     if ($process.HasExited) {
