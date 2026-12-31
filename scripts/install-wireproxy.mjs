@@ -125,19 +125,33 @@ async function main() {
   }
 
   if (!tempDir) tempDir = mkdtempSync(join(tmpdir(), 'opencode2api-wireproxy-'))
-  const extractDir = join(tempDir, 'extract')
-  mkdirSync(extractDir, { recursive: true })
-  const tar = spawnSync('tar', ['-xzf', archivePath, '-C', extractDir], { encoding: 'utf8' })
-  if (tar.status !== 0) {
-    throw new Error(`Failed to extract wireproxy archive: ${tar.stderr || tar.error?.message || 'tar failed'}`)
+  try {
+    const extractDir = join(tempDir, 'extract')
+    mkdirSync(extractDir, { recursive: true })
+    const tarCommand = process.env.TAR || 'tar'
+    const tarCheck = spawnSync(tarCommand, ['--version'], { encoding: 'utf8' })
+    if (tarCheck.error) {
+      throw new Error(`The tar utility is required to extract wireproxy archives. Install tar or set TAR to its path: ${tarCheck.error.message}`)
+    }
+    if (tarCheck.status !== 0) {
+      throw new Error(`The tar utility failed its availability check: ${tarCheck.stderr || tarCheck.stdout || 'non-zero exit'}`)
+    }
+    const tar = spawnSync(tarCommand, ['-xzf', archivePath, '-C', extractDir], { encoding: 'utf8' })
+    if (tar.error) {
+      throw new Error(`Failed to run tar: ${tar.error.message}`)
+    }
+    if (tar.status !== 0) {
+      throw new Error(`Failed to extract wireproxy archive: ${tar.stderr || 'tar failed'}`)
+    }
+    const binary = findExtractedBinary(extractDir)
+    if (!binary) throw new Error('wireproxy binary not found inside archive')
+    mkdirSync(dirname(output), { recursive: true })
+    copyFileSync(binary, output)
+    if (process.platform !== 'win32') chmodSync(output, 0o755)
+    console.log(`Installed wireproxy v${VERSION}: ${output} (${statSync(output).size} bytes, sha256 ${sha256File(output)})`)
+  } finally {
+    rmSync(tempDir, { recursive: true, force: true })
   }
-  const binary = findExtractedBinary(extractDir)
-  if (!binary) throw new Error('wireproxy binary not found inside archive')
-  mkdirSync(dirname(output), { recursive: true })
-  copyFileSync(binary, output)
-  if (process.platform !== 'win32') chmodSync(output, 0o755)
-  rmSync(tempDir, { recursive: true, force: true })
-  console.log(`Installed wireproxy v${VERSION}: ${output} (${statSync(output).size} bytes, sha256 ${sha256File(output)})`)
 }
 
 main().catch((error) => {

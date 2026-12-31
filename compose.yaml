@@ -1,7 +1,7 @@
 name: dev3haven-opencode2api
 services:
   opencode2api:
-    image: ghcr.io/dev3haven/opencode2api:2.1.0
+    image: ghcr.io/dev3haven/opencode2api:2.2.0
     restart: unless-stopped
     environment:
       HOST: 0.0.0.0
@@ -13,6 +13,11 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports: ["127.0.0.1:47823:47821"]
+    logging:
+      driver: json-file
+      options:
+        max-size: "1m"
+        max-file: "2"
     volumes:
       - opencode2api_state:/var/lib/opencode2api
       - ./data:/data:ro
@@ -34,7 +39,7 @@ services:
     command: ["--url", "http://opencode2api:47821", "--out", "/out/opencode.json", "--provider", "opencode2api", "--key-source", "/state/api-key", "--key-file", "/out/opencode2api.key", "--provider-base-url", "http://127.0.0.1:47823/v1", "--provider-name", "opencode2api (Docker direct)"]
     restart: "no"
   opencode2api-warp:
-    image: ghcr.io/dev3haven/opencode2api:2.1.0
+    image: ghcr.io/dev3haven/opencode2api:2.2.0
     restart: unless-stopped
     environment:
       HOST: 0.0.0.0
@@ -49,6 +54,11 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports: ["127.0.0.1:47822:47821"]
+    logging:
+      driver: json-file
+      options:
+        max-size: "1m"
+        max-file: "2"
     volumes:
       - opencode2api_warp_state:/var/lib/opencode2api
       - ./data:/data:ro

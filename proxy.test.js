@@ -1,9 +1,15 @@
 import { describe, expect, test } from 'bun:test'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import {
+  BoundLogger,
+  DEFAULT_LOG_MAX_BYTES,
   HARNESS,
   aggregateChatSse,
   aggregateResponsesSse,
   createHandler,
+  describeExit,
   generateSessionId,
   isFreeModel,
   isTitleRequest,
@@ -144,6 +150,9 @@ describe('session identifiers', () => {
     }
     expect(isValidSessionId('ses_0000000000001234567890123456')).toBe(false)
     expect(isValidSessionId('not-a-session')).toBe(false)
+    const validSession = generateSessionId()
+    const wrongCounter = validSession.slice(0, 13) + '000' + validSession.slice(16)
+    expect(isValidSessionId(wrongCounter)).toBe(false)
   })
 })
 
@@ -179,7 +188,7 @@ describe('harness prompt and generic shaping', () => {
     expect(prepared.body.messages[0].content).toContain(HARNESS.promptPrefix)
     expect(prepared.body.messages[0].content).toContain('Be concise.')
     expect(prepared.body.messages).toHaveLength(4)
-    const clientTool = prepared.body.tools.find((tool) => tool.function.name.startsWith('fn_'))
+    const clientTool = prepared.body.tools.find((tool) => tool.function.name.startsWith('mcp__'))
     expect(clientTool).toBeTruthy()
     expect(clientTool.function.description).not.toContain(' ')
     expect(clientTool.function.description).toContain('\u00a0')
@@ -229,12 +238,12 @@ describe('harness prompt and generic shaping', () => {
     const officialRead = prepared.body.tools.find((tool) => tool.name === 'read')
     expect(officialRead.type).toBe('function')
     expect(officialRead.parameters.type).toBe('object')
-    const clientTool = prepared.body.tools.find((tool) => tool.name.startsWith('fn_'))
+    const clientTool = prepared.body.tools.find((tool) => tool.name.startsWith('mcp__'))
     expect(clientTool.name).toBe([...prepared.renames.keys()][0])
     expect([...prepared.renames.values()]).toEqual(['lookup'])
   })
 
-  test('opencode raw body is not rewritten apart from stream and missing limit defaults', () => {
+  test('opencode body is shaped too and gets missing limit defaults', () => {
     const config = makeConfig()
     const body = {
       model: 'deepseek-v4.1-flash-free',
@@ -246,8 +255,54 @@ describe('harness prompt and generic shaping', () => {
     expect(prepared.body.stream).toBe(true)
     expect(prepared.body.max_tokens).toBe(50)
     expect(prepared.body.max_completion_tokens).toBeUndefined()
-    expect(prepared.body.messages).toEqual([{ role: 'user', content: 'hello' }])
-    expect(prepared.renames.size).toBe(0)
+    expect(prepared.body.messages[0].role).toBe('system')
+    expect(prepared.body.messages[0].content).toContain(HARNESS.promptPrefix)
+    expect(prepared.body.messages[1]).toEqual({ role: 'user', content: 'hello' })
+    expect(prepared.body.tools.some((tool) => tool.function.name === 'read')).toBe(true)
+    expect(prepared.body.tools.some((tool) => tool.function.name === 'shell')).toBe(true)
+  })
+
+  test('existing harness system prompt is kept without duplicate injection', () => {
+    const config = makeConfig()
+    const existing = {
+      model: 'deepseek-v4.1-flash-free',
+      messages: [
+        { role: 'system', content: 'You are an AI agent running in OpenCode, a coding agent harness. Keep this exact prompt.' },
+        { role: 'user', content: 'hello' },
+      ],
+      tools: [
+        {
+          type: 'function',
+          function: { name: 'read', description: 'Read a file', parameters: { type: 'object', properties: {} } },
+        },
+      ],
+    }
+    const prepared = prepareUpstreamBody(existing, 'chat', { openCode: true, config })
+    expect(prepared.body.messages).toHaveLength(2)
+    expect(prepared.body.messages[0].content).toBe(existing.messages[0].content)
+    expect(prepared.body.messages[0].content.split(HARNESS.promptPrefix).length).toBe(1)
+    const wire = [...prepared.renames.keys()][0]
+    expect(prepared.body.tools.map((tool) => tool.function.name)).toContain(wire)
+    expect(prepared.body.tools.filter((tool) => tool.function.name === 'read')).toHaveLength(1)
+  })
+
+  test('streaming chat requests still request usage and inject full harness when marker is not a prefix', () => {
+    const config = makeConfig()
+    const body = {
+      model: 'deepseek-v4.1-flash-free',
+      messages: [
+        { role: 'system', content: 'Wrapper note. You are an AI agent running in OpenCode, a coding agent harness.' },
+        { role: 'user', content: 'hello' },
+      ],
+      stream: true,
+      stream_options: { continuous_usage_stats: true },
+    }
+    const prepared = prepareUpstreamBody(body, 'chat', { openCode: true, config })
+    expect(prepared.body.stream).toBe(true)
+    expect(prepared.body.stream_options).toEqual({ continuous_usage_stats: true, include_usage: true })
+    expect(prepared.body.messages[0].content).toContain(HARNESS.promptPrefix)
+    expect(prepared.body.messages[0].content).toContain('Wrapper note.')
+    expect(prepared.body.messages[0].content.split('You are an AI agent running in OpenCode').length).toBe(3)
   })
 })
 
@@ -267,7 +322,7 @@ describe('title request detection', () => {
 })
 
 describe('upstream forwarding', () => {
-  test('raw OpenCode request preserves client identity and strips v1 request header', async () => {
+  test('OpenCode request gets fresh canonical identity, shaped tools and strips v1 header', async () => {
     const events = [chatChunk({ role: 'assistant', content: 'ok' }, null), chatChunk({}, 'stop'), '[DONE]']
     const mock = mockFetch(() => new Response(sse(events), { status: 200, headers: { 'content-type': 'text/event-stream' } }))
     const handler = createHandler(makeConfig(), mock.fn)
@@ -292,18 +347,51 @@ describe('upstream forwarding', () => {
     expect(init.headers.authorization).toBe('Bearer public')
     expect(init.headers['x-opencode-request']).toBeUndefined()
     expect(init.headers['x-api-key']).toBeUndefined()
-    expect(init.headers['x-opencode-project']).toBe(headers['x-opencode-project'])
-    expect(init.headers['x-opencode-session']).toBe(session)
-    expect(init.headers['x-opencode-session-id']).toBe(session)
-    expect(init.headers['x-session-affinity']).toBe(session)
-    expect(init.headers['x-session-id']).toBe(session)
-    expect(init.headers['user-agent']).toBe('opencode/latest/2.6.7/desktop')
-    expect(init.headers['x-opencode-client']).toBe('desktop')
+    const outSession = init.headers['x-opencode-session']
+    expect(isValidSessionId(outSession)).toBe(true)
+    expect(outSession).not.toBe(session)
+    expect(init.headers['x-opencode-project']).toMatch(/^[0-9a-f]{40}$/)
+    expect(init.headers['x-opencode-project']).not.toBe(headers['x-opencode-project'])
+    expect(init.headers['x-opencode-session-id']).toBe(outSession)
+    expect(init.headers['x-session-affinity']).toBe(outSession)
+    expect(init.headers['x-session-id']).toBe(outSession)
+    expect(init.headers['user-agent']).toBe('opencode/latest/2.6.7/cli')
+    expect(init.headers['x-opencode-client']).toBe('cli')
     expect(init.headers.traceparent).toMatch(/^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/)
     expect(init.headers.b3).toMatch(/^[0-9a-f]{32}-[0-9a-f]{16}-1-[0-9a-f]{16}$/)
     expect(body.stream).toBe(true)
     expect(body.messages).toEqual(openCodeChatBody().messages)
-    expect(body.tools).toEqual(openCodeChatBody().tools)
+    expect(body.tools.some((tool) => tool.function.name.startsWith('mcp__'))).toBe(true)
+    expect(body.tools.filter((tool) => tool.function.name === 'read')).toHaveLength(1)
+    expect(body.tools.some((tool) => tool.function.name === 'shell')).toBe(true)
+  })
+
+  test('upstream chat uses canonical wildcard accept regardless of client accept header', async () => {
+    const events = [chatChunk({ role: 'assistant', content: 'ok' }, 'stop'), '[DONE]']
+    const mock = mockFetch(() => new Response(sse(events), { status: 200, headers: { 'content-type': 'text/event-stream' } }))
+    const handler = createHandler(makeConfig(), mock.fn)
+    const response = await post(handler, '/v1/chat/completions', openCodeChatBody(), {
+      ...openCodeHeaders(),
+      accept: 'application/json',
+    })
+    expect(response.status).toBe(200)
+    expect(mock.calls).toHaveLength(1)
+    expect(mock.calls[0].init.headers.accept).toBe('*/*')
+  })
+
+  test('same-tab requests and retries rotate identity and never reuse client quota ids', async () => {
+    const events = [chatChunk({ role: 'assistant', content: 'ok' }, null), chatChunk({}, 'stop'), '[DONE]']
+    const mock = mockFetch(() => new Response(sse(events), { status: 200, headers: { 'content-type': 'text/event-stream' } }))
+    const handler = createHandler(makeConfig(), mock.fn)
+    const headers = openCodeHeaders()
+    await post(handler, '/v1/chat/completions', openCodeChatBody(), headers)
+    await post(handler, '/v1/chat/completions', openCodeChatBody(), headers)
+    expect(mock.calls).toHaveLength(2)
+    const first = mock.calls[0].init.headers
+    const second = mock.calls[1].init.headers
+    expect(first['x-opencode-session']).not.toBe(second['x-opencode-session'])
+    expect(first['x-opencode-project']).not.toBe(second['x-opencode-project'])
+    expect(first['x-opencode-session']).not.toBe(headers['x-opencode-session'])
   })
 
   test('raw OpenCode non-stream request forces upstream SSE and aggregates JSON', async () => {
@@ -329,7 +417,7 @@ describe('upstream forwarding', () => {
     expect(mock.calls[0].body.stream_options.include_usage).toBe(true)
   })
 
-  test('raw OpenCode responses stream is passed through unchanged', async () => {
+  test('OpenCode responses stream is shaped and passed through', async () => {
     const eventText = `event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"ok"}\n\nevent: response.completed\ndata: {"type":"response.completed","response":{"id":"r1","object":"response","status":"completed","model":"mimo-v2.6-flash-free","output":[]}}\n\n`
     const mock = mockFetch(() => new Response(eventText, { status: 200, headers: { 'content-type': 'text/event-stream' } }))
     const handler = createHandler(makeConfig(), mock.fn)
@@ -337,13 +425,18 @@ describe('upstream forwarding', () => {
     expect(response.status).toBe(200)
     expect(await response.text()).toBe(eventText)
     expect(mock.calls[0].url).toBe('https://upstream.test/v1/responses')
-    expect(mock.calls[0].body).toEqual(openCodeResponsesBody())
+    const sent = mock.calls[0].body
+    expect(sent.stream).toBe(true)
+    expect(sent.input).toEqual(openCodeResponsesBody().input)
+    expect(sent.tools.some((tool) => tool.name.startsWith('mcp__'))).toBe(true)
+    expect(sent.tools.filter((tool) => tool.name === 'read')).toHaveLength(1)
+    expect(sent.tools.some((tool) => tool.name === 'shell')).toBe(true)
   })
 
   test('generic chat stream renames wire tool calls back to client names', async () => {
     let wire = ''
     const mock = mockFetch((call) => {
-      wire = call.body.tools.find((tool) => tool.function.name.startsWith('fn_')).function.name
+      wire = call.body.tools.find((tool) => tool.function.name.startsWith('mcp__')).function.name
       const events = [
         chatChunk({ role: 'assistant', tool_calls: [{ index: 0, id: 'call_1', type: 'function', function: { name: wire, arguments: '{"q":' } }] }, null),
         chatChunk({ tool_calls: [{ index: 0, function: { arguments: '"x"}' } }] }, 'tool_calls'),
@@ -361,7 +454,7 @@ describe('upstream forwarding', () => {
     const response = await post(handler, '/v1/chat/completions', body)
     expect(response.status).toBe(200)
     const text = await response.text()
-    expect(wire.startsWith('fn_')).toBe(true)
+    expect(wire.startsWith('mcp__')).toBe(true)
     expect(text).toContain('"name":"lookup"')
     expect(text).not.toContain(wire)
     expect(mock.calls[0].body.stream).toBe(true)
@@ -370,7 +463,7 @@ describe('upstream forwarding', () => {
 
   test('generic chat non-stream aggregates wire tool calls back to client names', async () => {
     const mock = mockFetch((call) => {
-      const wire = call.body.tools.find((tool) => tool.function.name.startsWith('fn_')).function.name
+      const wire = call.body.tools.find((tool) => tool.function.name.startsWith('mcp__')).function.name
       const events = [
         chatChunk({ role: 'assistant', tool_calls: [{ index: 0, id: 'call_9', type: 'function', function: { name: wire, arguments: '{"q":"y"}' } }] }, 'tool_calls'),
         { id: 'chatcmpl-test', object: 'chat.completion.chunk', created: 123, model: 'test-model', choices: [], usage: { prompt_tokens: 3, completion_tokens: 4, total_tokens: 7 } },
@@ -397,7 +490,7 @@ describe('upstream forwarding', () => {
   test('generic responses stream restores wire names in events', async () => {
     let wire = ''
     const mock = mockFetch((call) => {
-      wire = call.body.tools.find((tool) => tool.name.startsWith('fn_')).name
+      wire = call.body.tools.find((tool) => tool.name.startsWith('mcp__')).name
       const events = [
         { type: 'response.output_item.added', output_index: 0, item: { id: 'fc1', type: 'function_call', call_id: 'call_1', name: wire, arguments: '' } },
         { type: 'response.output_item.done', output_index: 0, item: { id: 'fc1', type: 'function_call', call_id: 'call_1', name: wire, arguments: '{"q":"z"}' } },
@@ -416,7 +509,7 @@ describe('upstream forwarding', () => {
     const response = await post(handler, '/v1/responses', body)
     expect(response.status).toBe(200)
     const text = await response.text()
-    expect(wire.startsWith('fn_')).toBe(true)
+    expect(wire.startsWith('mcp__')).toBe(true)
     expect(text).toContain('"name":"lookup"')
     expect(text).not.toContain(wire)
     expect(mock.calls[0].body.input[0].role).toBe('developer')
@@ -704,5 +797,94 @@ describe('aggregation helpers', () => {
     expect(isFreeModel({ id: 'x', type: 'chat', cost: { text: { input: { price: 0 }, output: { price: 0 } } }, api: { responses: {} } })).toBe(true)
     expect(isFreeModel({ id: 'x', type: 'decision', cost: { text: { input: { price: 0 }, output: { price: 0 } } }, api: { systemone: {} } })).toBe(false)
     expect(isFreeModel({ id: 'x', type: 'chat', cost: { text: { input: { price: 0 }, output: { price: 1 } } }, api: { 'chat-completions': {} } })).toBe(false)
+  })
+})
+
+describe('bounded logging and route descriptions', () => {
+  test('rotates the log at maxBytes and keeps only one backup file', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'opencode2api-log-test-'))
+    const filePath = join(dir, 'proxy.log')
+    try {
+      const logger = new BoundLogger({ filePath, maxBytes: 260, console: false })
+      for (let index = 0; index < 12; index += 1) {
+        logger.info(`request=${index}`, 'route=direct', 'status=200', 'padding=' + 'x'.repeat(90))
+      }
+      const active = readFileSync(filePath, 'utf8')
+      const rotated = readFileSync(`${filePath}.1`, 'utf8')
+      expect(Buffer.byteLength(active, 'utf8')).toBeLessThanOrEqual(260)
+      expect(Buffer.byteLength(rotated, 'utf8')).toBeLessThanOrEqual(260)
+      expect(existsSync(`${filePath}.2`)).toBe(false)
+      expect(active).toContain('request=11')
+      expect(`${active}${rotated}`).toContain('INFO')
+      expect(active).not.toContain('DEBUG')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('writes debug lines only when debug is enabled and accepts injected output', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'opencode2api-log-test-'))
+    const filePath = join(dir, 'proxy.log')
+    try {
+      const lines = []
+      const quiet = new BoundLogger({ filePath, debug: false, console: true, stdout: (line) => lines.push(line) })
+      quiet.debug('hidden-debug')
+      quiet.info('visible-info')
+      expect(lines).toHaveLength(1)
+      expect(lines[0]).toContain('visible-info')
+      expect(readFileSync(filePath, 'utf8')).not.toContain('hidden-debug')
+      const verbose = new BoundLogger({ filePath, debug: true, console: true, stdout: (line) => lines.push(line) })
+      verbose.debug('shown-debug')
+      expect(lines.some((line) => line.includes('shown-debug'))).toBe(true)
+      expect(readFileSync(filePath, 'utf8')).toContain('shown-debug')
+      expect(DEFAULT_LOG_MAX_BYTES).toBe(1048576)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('describeExit reports direct, HTTP proxy and WARP routes without credentials', () => {
+    expect(describeExit(null)).toBe('direct')
+    const httpExit = {
+      id: 'http-3',
+      kind: 'http',
+      staticProxy: true,
+      label: 'mozvpn-us',
+      endpoint: 'host.docker.internal:1080',
+      proxyUrl: 'http://user:secret@host.docker.internal:1080',
+      egressIp: 'host.docker.internal',
+      loc: '',
+      colo: '',
+    }
+    const httpText = describeExit(httpExit)
+    expect(httpText).toContain('http-3')
+    expect(httpText).toContain('label=mozvpn-us')
+    expect(httpText).toContain('via=host.docker.internal:1080')
+    expect(httpText).not.toContain('secret')
+    expect(httpText).not.toContain('user:')
+    const warpText = describeExit({
+      id: 'warp-2',
+      egressIp: '2001:db8:1::2',
+      loc: 'US',
+      colo: 'SJC',
+      proxyUrl: 'http://127.0.0.1:24556',
+    })
+    expect(warpText).toBe('warp-2(egress=2001:db8:1::2,loc=US,colo=SJC)')
+    expect(warpText).not.toContain('24556')
+  })
+
+  test('handler request logs include the selected direct route and status', async () => {
+    const events = [chatChunk({ role: 'assistant', content: 'ok' }, null), chatChunk({}, 'stop'), '[DONE]']
+    const mock = mockFetch(() => new Response(sse(events), { status: 200, headers: { 'content-type': 'text/event-stream' } }))
+    const lines = []
+    const logger = new BoundLogger({ console: true, stdout: (line) => lines.push(line) })
+    const handler = createHandler(makeConfig(), mock.fn, { logger })
+    const response = await post(handler, '/v1/chat/completions', openCodeChatBody(), openCodeHeaders())
+    expect(response.status).toBe(200)
+    const requestLine = lines.find((line) => line.includes('POST /v1/chat/completions'))
+    expect(requestLine).toBeTruthy()
+    expect(requestLine).toContain('route=direct')
+    expect(requestLine).toContain('status=200')
+    expect(requestLine).toContain('attempts=1')
   })
 })

@@ -8,8 +8,8 @@ The project was built from direct protocol checks against the OpenCode V2 provid
 
 - OpenAI-compatible endpoints: `/v1/models`, `/v1/models/:id`, `/v1/chat/completions`, `/v1/responses`.
 - Streaming SSE and non-streaming JSON aggregation.
-- OpenCode V2 native request passthrough: authentic OpenCode requests are forwarded with their body preserved and upstream headers normalized.
-- Generic client compatibility: injects the captured OpenCode 2.6.7 harness prompt and tool manifest, and renames tool calls back for the caller.
+- OpenCode V2 request shaping for all requests, including authentic OpenCode clients: injects the captured OpenCode 2.6.7 harness prompt when absent, always sends `stream: true` with chat `stream_options.include_usage`, normalizes upstream `Accept` to `*/*`, appends the official 12-tool manifest, wire-renames client tools with the `mcp__` prefix and restores their names in replies.
+- Per-request canonical session and project identities with fresh identities on shape `403`/quota `429` retries; incoming client quota identifiers are ignored.
 - Dynamic free-model discovery from the upstream `/models` metadata, with a pinned fallback list.
 - Title requests are answered locally to avoid wasting upstream quota.
 - Error handling for shape `403`, quota `429`, IP abuse, region blocks and upstream failures.
@@ -24,7 +24,7 @@ The project was built from direct protocol checks against the OpenCode V2 provid
 - Optional WARP mode: the `wireproxy` binary version `1.1.3` (installed by the script or Docker image).
 - Optional Docker mode: Docker with Compose v2.
 
-On Windows Bun installs to `%USERPROFILE%\.bun\bin\bun.exe`. Invoke the executable by its full path when it is not on `PATH`.
+Make sure the `bun` executable is on `PATH`, or invoke it by its full path.
 
 ## Ports
 
@@ -40,58 +40,63 @@ The ports use a high contiguous unassigned block below the standard `49152-65535
 
 ## Run mode 1: script
 
-```powershell
+```sh
 # Install wireproxy only if WARP mode is needed.
-& "$env:USERPROFILE\.bun\bin\bun.exe" scripts/install-wireproxy.mjs
+bun scripts/install-wireproxy.mjs
 
-# Start the proxy in the background on Windows.
-powershell -ExecutionPolicy Bypass -File .\start-proxy.ps1
+# Start the proxy in the background.
+bun run proxy:start
+
+# Check status, stop, or restart.
+bun run proxy:status
+bun run proxy:stop
+bun run proxy:restart
 
 # Or run in the foreground.
-& "$env:USERPROFILE\.bun\bin\bun.exe" bun.js
+bun bun.js
 ```
 
 Default address: `http://127.0.0.1:47821`.
 
-```bash
-# Linux/macOS foreground
-bun bun.js
-# Background helper
-powershell -File ./start-proxy.ps1 -Restart
-powershell -File ./start-proxy.ps1 -Stop
-```
+The background helper is the cross-platform `scripts/proxy.mjs` command (`start`, `stop`, `restart`, `status`). It writes `proxy.pid`, stores bounded logs in `proxy.log` by default, sets `PROXY_DEBUG=1` by default, and works on Windows, Linux, and macOS. You can also invoke it directly as `bun scripts/proxy.mjs <command>`.
 
-Useful checks:
+Useful checks (Bun is the only required runtime):
 
-```powershell
-curl.exe http://127.0.0.1:47821/health
-curl.exe http://127.0.0.1:47821/ready
-curl.exe http://127.0.0.1:47821/v1/models
+```sh
+bun -e "console.log(await (await fetch('http://127.0.0.1:47821/health')).text())"
+bun -e "console.log(await (await fetch('http://127.0.0.1:47821/ready')).text())"
+bun -e "console.log(await (await fetch('http://127.0.0.1:47821/v1/models')).text())"
 ```
 
 ## Run mode 2: compiled binary
 
-```powershell
-& "$env:USERPROFILE\.bun\bin\bun.exe" scripts/build-binary.mjs
-# Output: dist/opencode2api.exe (or dist/opencode2api), plus dist/config.json and dist/bin/wireproxy(.exe)
-.\dist\opencode2api.exe
+```sh
+bun scripts/build-binary.mjs
+# Output: dist/opencode2api.exe on Windows or dist/opencode2api on Linux/macOS,
+# plus dist/config.json and dist/bin/wireproxy(.exe)
+./dist/opencode2api
+# Windows: dist\opencode2api.exe
 ```
 
 The compiled executable embeds the source and the harness asset. It looks for `config.json` next to the executable (or in the current directory), and for `bin/wireproxy(.exe)` next to the executable. Rebuild after changing source code:
 
-```powershell
-& "$env:USERPROFILE\.bun\bin\bun.exe" scripts/build-binary.mjs --out dist/opencode2api.exe
+```sh
+bun scripts/build-binary.mjs
 ```
+
+Use `--out <path>` to choose a different output path for the current platform.
 
 ## Run mode 3: Docker Compose
 
-Compose uses the `dev3haven-opencode2api` project namespace and the published multi-platform image `ghcr.io/dev3haven/opencode2api:2.1.0`, which is built by the release workflow for tag `release/2.1.0`. The default stack starts both the direct and WARP proxies, persists each API key in a named volume, mounts `./data` at `/data`, and generates ready OpenCode provider configs under `./data/`. If you place a FoxyProxy export at `data/foxyproxy.json`, both services load its active HTTP proxy routes after a restart. A missing or empty file is ignored and the services still start normally. The compose stack maps `host.docker.internal` to the host gateway, so proxy entries using that hostname work inside containers; on native Windows runs you can map it to loopback with `FOXYPROXY_HOST_ALIASES=host.docker.internal=127.0.0.1`.
+Compose uses the `dev3haven-opencode2api` project namespace and the published multi-platform image `ghcr.io/dev3haven/opencode2api:2.2.0`, which is built by the release workflow for tag `release/2.2.0`. The default stack starts both the direct and WARP proxies, persists each API key in a named volume, mounts `./data` at `/data`, and generates ready OpenCode provider configs under `./data/`. If you place a FoxyProxy export at `data/foxyproxy.json`, both services load its active HTTP proxy routes after a restart. A missing or empty file is ignored and the services still start normally. The compose stack maps `host.docker.internal` to the host gateway, so proxy entries using that hostname work inside containers; when running natively on the host, map it to loopback with `foxyproxy.hostAliases` in `config.json` or `FOXYPROXY_HOST_ALIASES=host.docker.internal=127.0.0.1`.
+
+Version `2.2.0` hardens OpenCode V2 request shaping (full harness injection on non-prefix markers, chat `stream_options.include_usage`, canonical `Accept: */*`, fresh per-request identities on retries), adds bounded log rotation and the cross-platform `scripts/proxy.mjs` background helper, and publishes the matching `ghcr.io/dev3haven/opencode2api:2.2.0` image.
 
 Version `2.1.0` sets the Compose project namespace to `dev3haven-opencode2api`, starts the direct and WARP services together by default, and publishes the matching `ghcr.io/dev3haven/opencode2api:2.1.0` image. Because the Compose namespace changes resource names, recreate the stack and regenerate provider configs when upgrading from `2.0.0`.
 
 Version `2.0.0` renamed the project codename and changed the default environment variable prefix to `OPENCODE2API_`, provider ids to `opencode2api` and `opencode2api-warp`, and Compose resources to the `opencode2api` project.
 
-```powershell
+```sh
 # Start direct and WARP services
 docker compose up -d
 
@@ -129,6 +134,8 @@ Environment variables supported by Compose services:
 - `FOXYPROXY_ENABLED`: enables loading the configured FoxyProxy files (default `true`).
 - `FOXYPROXY_PATHS`: container paths to FoxyProxy JSON files, comma separated or a JSON array (default `/data/foxyproxy.json`).
 - `FOXYPROXY_LOG`: set to `1` to log FoxyProxy loading details (default `false`).
+- `LOG_FILE`: optional log file path inside the container (default `${state_dir}/opencode2api.log`, for example `/var/lib/opencode2api/opencode2api.log`).
+- `LOG_MAX_BYTES`: maximum size of the active log file before rotation (default `1048576`).
 
 The entrypoint creates a random client API key in the persistent volume if none is supplied; generated `data/<variant>/opencode.json` references the matching key file under `./data/<variant>/`.
 
@@ -159,6 +166,8 @@ See `config.json` for the full default configuration. Key options:
 | `foxyproxy.enabled` | `true` | Enables loading FoxyProxy export files when present. |
 | `foxyproxy.paths` | `["data/foxyproxy.json"]` | Relative or absolute FoxyProxy JSON paths. |
 | `foxyproxy.hostAliases` | `{}` | Optional hostname rewrites, for example `{"host.docker.internal":"127.0.0.1"}`. |
+| `logFile` | empty (Docker entrypoint sets `/var/lib/opencode2api/opencode2api.log`; `scripts/proxy.mjs` sets `proxy.log`) | Log file path. Empty outside Docker falls back to `opencode2api.log` in the working directory. |
+| `logMaxBytes` | `1048576` | Maximum active log size before rotation. One backup file with suffix `.1` is kept. |
 
 ### FoxyProxy HTTP proxy rotation
 
@@ -176,35 +185,38 @@ WARP is off by default in `config.json`:
 "warp": { "enabled": false }
 ```
 
-Enable it without editing the file:
+Enable it by editing `config.json`:
 
-```powershell
-$env:WARP_ENABLED = '1'
-$env:WARP_POOL_SIZE = '2'
-$env:WARP_STACK = 'ipv6'
-$env:WARP_WIREPROXY_PATH = '.\bin\wireproxy.exe'
-& "$env:USERPROFILE\.bun\bin\bun.exe" bun.js
+```json
+"warp": { "enabled": true, "poolSize": 2, "stack": "ipv6" }
 ```
 
-In `config.json`, set `"warp": { "enabled": true, ... }`. Other WARP settings: `poolSize`, `stack`, `wireproxyPath`, `endpoint`, `apiBase`, `probeUrl`, `acquireTimeoutMs`, `quotaWindowMs`, `quotaThreshold`, `sessionBreakerWindowMs`, `sessionPenaltyMs`, `sessionBreakerMaxMs`, `defaultCooldownMs`, `abuseCooldownMs`, `refillDelayMs`, `maintenanceMs`, `registrationBackoffMs`, `registrationMaxAttempts`, `probeTimeoutMs`, `startupTimeoutMs`, `failureThreshold`. Environment equivalents use `WARP_` names (for example `WARP_ENABLED`, `WARP_POOL_SIZE`, `WARP_STACK`, `WARP_WIREPROXY_PATH`, `WARP_QUOTA_THRESHOLD`, `WARP_COOLDOWN_MS`, `WARP_ACQUIRE_TIMEOUT_MS`).
+Or use a cross-platform `.env` file with `bun --env-file=.env bun.js`:
+
+```dotenv
+WARP_ENABLED=1
+WARP_POOL_SIZE=2
+WARP_STACK=ipv6
+WARP_WIREPROXY_PATH=bin/wireproxy.exe
+```
+
+Use `bin/wireproxy` instead of `bin/wireproxy.exe` on Linux and macOS. Other WARP settings: `poolSize`, `stack`, `wireproxyPath`, `endpoint`, `apiBase`, `probeUrl`, `acquireTimeoutMs`, `quotaWindowMs`, `quotaThreshold`, `sessionBreakerWindowMs`, `sessionPenaltyMs`, `sessionBreakerMaxMs`, `defaultCooldownMs`, `abuseCooldownMs`, `refillDelayMs`, `maintenanceMs`, `registrationBackoffMs`, `registrationMaxAttempts`, `probeTimeoutMs`, `startupTimeoutMs`, `failureThreshold`. Environment equivalents use `WARP_` names (for example `WARP_ENABLED`, `WARP_POOL_SIZE`, `WARP_STACK`, `WARP_WIREPROXY_PATH`, `WARP_QUOTA_THRESHOLD`, `WARP_COOLDOWN_MS`, `WARP_ACQUIRE_TIMEOUT_MS`).
 
 Diagnostics:
 
 - `GET /health`: service and WARP state, never calls upstream.
 - `GET /ready`: `200` when the configured pool (if any) is ready, otherwise `503`.
 - `GET /__session`: runtime, identity mode, sample session id, upstream, model cache and WARP summary.
-- `PROXY_DEBUG=1`: concise request log without prompts or secrets.
+- Request log lines include method, path, model, mode, tool count, status, duration, and the selected route: `route=direct`, `route=http-N(label=...,via=host:port,...)`, or `route=warp-N(egress=...,loc=...,colo=...)`. Retried requests also log all attempt routes and statuses. Route details come from already loaded proxy or trace metadata, without extra network requests or WHOIS lookups, and proxy credentials are never logged.
+- `PROXY_DEBUG=1` (or `debug: true`): adds concise debug lines for attempts, identity rotation and retries without prompts or secrets.
+- `LOG_FILE` and `LOG_MAX_BYTES` enable bounded file logging. The active file is rotated to `<path>.1` at `LOG_MAX_BYTES` (default `1048576` bytes), and only one backup is kept. Compose also caps container stdout/stderr with the `json-file` driver at `1m` per file and `max-file: "2"`, which keeps one rotated container log copy. The cross-platform background helper (`scripts/proxy.mjs`) sets `LOG_FILE` to bounded `proxy.log` by default and discards duplicate child stdout/stderr, so detached logs stay within the rotation cap on Windows, Linux, and macOS.
 
 ## OpenCode V2 setup
 
 The generator can create or merge a provider config:
 
-```powershell
-& "$env:USERPROFILE\.bun\bin\bun.exe" scripts/generate-opencode-config.mjs `
-  --url http://127.0.0.1:47821 `
-  --provider opencode2api `
-  --out data/direct/opencode.json `
-  --key-file data/direct/opencode2api.key
+```sh
+bun scripts/generate-opencode-config.mjs --url http://127.0.0.1:47821 --provider opencode2api --out data/direct/opencode.json --key-file data/direct/opencode2api.key
 ```
 
 Use `--merge <path-to-opencode.json>` to merge the provider into an existing OpenCode V2 config while preserving unrelated providers and settings. Without `--key-file`, the generated provider uses no client API key.
@@ -217,7 +229,8 @@ WARP mode registers temporary Cloudflare WARP devices with the public Cloudflare
 
 Pool behavior incorporates conservative quota and session-affinity safeguards:
 
-- Session affinity: the starting exit is chosen from a stable hash of the upstream session id; if it is penalized, the pool scans forward.
+- Per-request identity: every request, including authentic OpenCode clients, receives a fresh canonical session id and project id before upstream shaping; retries after a shape 403 or quota 429 receive another fresh identity. Incoming client quota ids are not forwarded, so one exhausted OpenCode tab never poisons another tab or the next request.
+- Session affinity: the starting exit is chosen from a stable hash of the current upstream session id; if it is penalized, the pool scans forward.
 - A single quota `429` does not retire an exit: it penalizes only the session on that exit, keeping the exit available to other sessions.
 - Session breaker: two different exits returning `429` to the same session within the breaker window pauses retries for that session.
 - Exit quota retirement: an exit is cooled down/retired only after multiple distinct sessions hit `429` within the quota window and it has no recent success; `Retry-After` is honored.
@@ -228,7 +241,7 @@ Pool behavior incorporates conservative quota and session-affinity safeguards:
 
 Known external limitations verified during live testing:
 
-- `429 FreeUsageLimitError` is keyed to upstream egress/network quota and can be exhausted regardless of local session rotation. Retry-After does not necessarily align with UTC midnight.
+- `429 FreeUsageLimitError` has upstream egress/network and model quota buckets that local session rotation cannot bypass once spent; fresh projects and sessions help only where an upstream project/session ledger is still unspent. Fresh WARP egress prefixes and unspent direct buckets do return `200`. Retry-After does not necessarily align with UTC midnight.
 - Some free models are region-blocked (`403 RegionError`, for example `muse-ember-1.1-free` in the tested region).
 - `403` IP abuse messages (`abusive traffic` / free models unavailable from the current network) are terminal and cannot be bypassed locally.
 - Responses-only models require the `/v1/responses` protocol and are generated with the Responses package override.
@@ -241,45 +254,47 @@ Known external limitations verified during live testing:
 - `foxyproxy.js`: FoxyProxy JSON parser, path resolver, hostname aliases and route loader.
 - `assets/opencode-harness.json`: captured OpenCode 2.6.7 harness prompt, official tool manifest, and fallback free-model metadata.
 - `config.json`: default configuration.
-- `proxy.test.js`, `warp.test.js`, `foxyproxy.test.js`: offline unit/integration tests.
-- `scripts/install-wireproxy.mjs`: pinned, checksum-verified wireproxy installer.
+- `proxy.test.js`, `warp.test.js`, `foxyproxy.test.js`, `proxy-script.test.js`, `release.test.js`: offline unit/integration and release consistency tests.
+- `scripts/proxy.mjs`: cross-platform background start/stop/restart/status helper with PID handling, health checks, graceful shutdown, stale/zombie detection and bounded log tailing.
+- `scripts/install-wireproxy.mjs`: pinned, checksum-verified wireproxy installer that checks `tar` availability before extraction.
 - `scripts/build-binary.mjs`: compiled standalone executable builder.
 - `scripts/generate-opencode-config.mjs`: OpenCode V2 provider config generator.
 - `Dockerfile`, `docker-entrypoint.sh`, `compose.yaml`, `.dockerignore`: container and Compose setup.
-- `start-proxy.ps1`: Windows background helper.
-- `bin/wireproxy.exe`: installed Windows WARP helper.
-- `dist/opencode2api.exe`: compiled Windows binary, with `dist/config.json` and `dist/bin/wireproxy.exe`.
+- `bin/wireproxy` or `bin/wireproxy.exe`: installed WARP helper binary for the current platform (ignored local artifact).
 
 ## Verification
 
 Run tests and syntax/import checks:
 
-```powershell
-& "$env:USERPROFILE\.bun\bin\bun.exe" test
+```sh
+bun test
 ```
 
 Verified results during implementation:
 
-- Offline tests: 74 passing tests, 0 failures across `proxy.test.js`, `warp.test.js`, `foxyproxy.test.js`, and `release.test.js`.
+- Offline tests: 92 passing tests, 0 failures across `proxy.test.js`, `warp.test.js`, `foxyproxy.test.js`, `proxy-script.test.js`, and `release.test.js` on Bun 1.5.0.
+- Background helper lifecycle verified inside Docker on Linux: `start` waited for `/health`, `status` exited 0 while healthy, `stop` terminated the process and removed the PID file, and a stale/zombie PID was detected and cleaned up safely.
 - Port assignments verified: native default `47821`, Compose direct `47823`, Compose WARP `47822`, with loopback-only host bindings and Compose validation passing.
-- Live generic Chat Completions and Responses requests through direct mode returned `200` (streaming and non-streaming).
-- Authentic OpenCode V2 requests passed through unchanged for chat and responses models.
+- Live Docker verification with the image built from the current working tree: shaped OpenCode-like Chat Completions and Responses requests with client tools returned `200` through WARP; identical repeated requests in the same OpenCode tab returned `200` with distinct canonical session IDs; a WARP `429` retried with a fresh identity on another exit and returned `200`; an unspent direct model bucket returned `200`.
+- After the final shaping fixes, two identical streaming Chat Completions requests sent with the same incoming OpenCode session id, `Accept: application/json`, and no `stream_options` both returned `200` as `text/event-stream` on the direct handler. The proxy sent fresh canonical session and project ids on each request and upstream `stream_options.include_usage: true`.
+- Title requests were answered locally in milliseconds without an upstream call.
 - `muse-ember-1.1-free` routed to `/v1/responses` and returned the expected upstream region block `403 RegionError`.
-- Compiled Windows binary `dist/opencode2api.exe` served `/health`, `/v1/models` (10 free models), and a live chat request returning `200`.
+- Compiled binaries are generated locally with `scripts/build-binary.mjs`; `bin/`, `dist/`, and runtime logs are ignored build/runtime artifacts.
 - `config.json`, environment overrides and WARP pool behavior are covered by tests.
-- Docker image `ghcr.io/dev3haven/opencode2api:2.1.0` is built by the release workflow; the direct and WARP Compose services are configured to become healthy and generate 10-model OpenCode configs.
+- Docker image `ghcr.io/dev3haven/opencode2api:2.2.0` is built by the release workflow; the direct and WARP Compose services are configured to become healthy and generate 10-model OpenCode configs.
 - Compose direct service completed a real OpenCode run through generated `data/direct/opencode.json` with output `compose-direct-ok`.
 - Compose WARP service created two WARP exits (`warp=on(pool=2)`), generated `data/warp/opencode.json`, and completed a real OpenCode run with output `compose-warp-ok` (exit success counters confirmed on `/ready`).
 - Compose FoxyProxy test temporarily mounted a 33-route FoxyProxy export at `data/foxyproxy.json`; `/ready` reported `staticProxyCount=33`, `usableCount=33`, and a real OpenCode run through the generated direct config returned `compose-foxy-ok`. The temporary export was removed afterwards; the project starts normally with no FoxyProxy file.
-- Native host FoxyProxy run with `FOXYPROXY_HOST_ALIASES=host.docker.internal=127.0.0.1` also completed a live chat request with output `foxy-ok`.
+- Native host FoxyProxy run with the `FOXYPROXY_HOST_ALIASES` host mapping configured also completed a live chat request with output `foxy-ok`.
 
 ## Protocol notes
 
 The implementation is based on direct protocol checks and offline/live verification:
 
 - OpenCode V2 provider configuration uses `providers`, `package`, `settings`, `models`, `capabilities`, and `limit`; V1 `provider`/`options` fields are not used.
-- V2 `/inference` requires OpenCode-shaped streaming requests and a tool manifest containing `read`; `x-opencode-request` is a V1 header and should not be sent; project id is 40 hex; canonical session ids use descending identifier layout with low 12 bits `0xfff - counter`.
-- Direct requests worked with the current OpenCode 2.6.7 harness body; IP/egress quota, region restrictions, and upstream IP abuse blocks remain upstream-side limits.
+- V2 `/inference` requires OpenCode-shaped streaming requests, the harness system prompt and the official tool manifest. The proxy shapes all requests, including those already sent by an OpenCode client: system prompts already starting with a known harness marker are not duplicated, client tools are wire-renamed to opaque `mcp__<12 hex>` names with restored reply names, the official 12-tool manifest is appended, chat requests always include `stream_options.include_usage: true` with `stream: true`, upstream `Accept` is normalized to `*/*`, and Responses payloads place the prompt in a developer message at `input[0]`.
+- `x-opencode-request` is a V1 header and is not sent; project id is 40 hex; canonical session ids use descending identifier layout with low 12 bits `0xfff - counter` (valid counters are 1 to 63). Upstream user agent is normalized to `opencode/latest/<version>/cli` with `x-opencode-client: cli`.
+- Direct requests work with the current OpenCode 2.6.7 harness body and per-request identity; once an egress IP/model bucket is spent, direct retries can still return `429` until the bucket resets or traffic rotates to a fresh egress. IP/egress quota, region restrictions, and upstream IP abuse blocks remain upstream-side limits.
 - The WARP pool uses the public Cloudflare WARP client API and a pinned checksum-verified `wireproxy` release (`v1.1.3`).
 
 ## Repository and CI/CD
@@ -288,15 +303,15 @@ The implementation is based on direct protocol checks and offline/live verificat
 - Workflow: `.github/workflows/ci.yml`.
 - Pushes to `main` and pull requests run unit tests, validate `compose.yaml`, and verify the multi-platform Docker build without publishing.
 - Pushing a tag matching `release/x.x.x` or `release/x.x.x.x` validates the tag, builds `linux/amd64` and `linux/arm64` images on native runners, and publishes a multi-platform manifest to `ghcr.io/dev3haven/opencode2api:<version>`.
-- The published image tag is exactly the version from the release tag, for example `release/2.1.0` produces `ghcr.io/dev3haven/opencode2api:2.1.0`. No floating `latest` tag is published.
+- The published image tag is exactly the version from the release tag, for example `release/2.2.0` produces `ghcr.io/dev3haven/opencode2api:2.2.0`. No floating `latest` tag is published.
 - The package version and Compose image tags are checked by tests and must match before a release.
 - Example release command:
 
 ```sh
-git tag release/2.1.0
-git push origin release/2.1.0
+git tag release/2.2.0
+git push origin release/2.2.0
 ```
 
 ## Notes on cleanup
 
-Generated Docker Compose provider configs remain under local `data/` (ignored by Git) because they are ready-to-use artifacts; key files there are referenced only by path and are not printed to logs. Local tokens, generated files, build artifacts, installed binaries, logs, and local helper files are ignored by `.gitignore`.
+Generated Docker Compose provider configs remain under local `data/` (ignored by Git) because they are ready-to-use artifacts; key files there are referenced only by path and are not printed to logs. Local tokens, generated files, build artifacts, installed binaries, logs, and local environment files are ignored by `.gitignore`.

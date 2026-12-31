@@ -1,6 +1,6 @@
 {
   "name": "opencode2api",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "private": true,
   "type": "module",
   "description": "OpenCode free-tier proxy with optional Cloudflare WARP egress pool",
@@ -10,6 +10,10 @@
   "scripts": {
     "start": "bun bun.js",
     "test": "bun test",
+    "proxy:start": "bun scripts/proxy.mjs start",
+    "proxy:stop": "bun scripts/proxy.mjs stop",
+    "proxy:restart": "bun scripts/proxy.mjs restart",
+    "proxy:status": "bun scripts/proxy.mjs status",
     "build": "bun scripts/build-binary.mjs",
     "install-wireproxy": "bun scripts/install-wireproxy.mjs",
     "generate-config": "bun scripts/generate-opencode-config.mjs"

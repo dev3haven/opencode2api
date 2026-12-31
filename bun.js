@@ -1,10 +1,11 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs'
 import { createHash, randomBytes } from 'node:crypto'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import HARNESS from './assets/opencode-harness.json' with { type: 'json' }
 import { WarpPool, parseRetryAfterMs } from './warp.js'
 import { DEFAULT_FOXYPROXY_PATHS, normalizeFoxyProxyPaths, normalizeHostAliases } from './foxyproxy.js'
 
+export const DEFAULT_LOG_MAX_BYTES = 1024 * 1024
 const SESSION_RE = /^ses_[0-9a-f]{12}[0-9A-Za-z]{14}$/
 const PROJECT_RE = /^[0-9a-f]{40}$/i
 const BASE62 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
@@ -36,6 +37,122 @@ function parseBoolean(value, fallback = false) {
   if (['1', 'true', 'yes', 'on'].includes(normalized)) return true
   if (['0', 'false', 'no', 'off'].includes(normalized)) return false
   return fallback
+}
+
+function logText(value) {
+  const text = value instanceof Error ? value.message : String(value ?? '')
+  return text.replace(/[\r\n\t]+/g, ' ').slice(0, 1000)
+}
+
+function logPart(value) {
+  if (typeof value === 'string') return logText(value)
+  if (value instanceof Error) return logText(value)
+  if (value === undefined || value === null) return ''
+  try {
+    return logText(JSON.stringify(value))
+  } catch {
+    return logText(value)
+  }
+}
+
+export class BoundLogger {
+  constructor({ filePath = '', maxBytes = DEFAULT_LOG_MAX_BYTES, console: consoleEnabled = true, debug = false, stdout = null } = {}) {
+    this.filePath = filePath ? resolve(String(filePath)) : ''
+    const parsedMax = Number.parseInt(String(maxBytes), 10)
+    this.maxBytes = Number.isFinite(parsedMax) && parsedMax >= 128 ? parsedMax : DEFAULT_LOG_MAX_BYTES
+    this.consoleEnabled = consoleEnabled !== false
+    this.debugEnabled = Boolean(debug)
+    this.stdout = typeof stdout === 'function' ? stdout : (...args) => console.log(...args)
+    this.fileBroken = false
+    if (this.filePath) {
+      try {
+        mkdirSync(dirname(this.filePath), { recursive: true })
+      } catch {
+        this.fileBroken = true
+      }
+    }
+  }
+
+  rotateIfNeeded(lineBytes) {
+    if (!this.filePath || this.fileBroken) return
+    let size = 0
+    try {
+      size = statSync(this.filePath).size
+    } catch {
+      return
+    }
+    if (size <= 0 || size + lineBytes <= this.maxBytes) return
+    const rotated = `${this.filePath}.1`
+    try {
+      rmSync(rotated, { force: true })
+    } catch {}
+    try {
+      renameSync(this.filePath, rotated)
+    } catch {
+      try {
+        rmSync(this.filePath, { force: true })
+      } catch {}
+    }
+  }
+
+  write(level, parts) {
+    if (level === 'debug' && !this.debugEnabled) return
+    const line = `${new Date().toISOString()} ${level.toUpperCase()} ${parts.map(logPart).join(' ')}`
+    if (this.filePath && !this.fileBroken) {
+      try {
+        const bytes = Buffer.byteLength(`${line}\n`, 'utf8')
+        this.rotateIfNeeded(bytes)
+        appendFileSync(this.filePath, `${line}\n`, { encoding: 'utf8', mode: 0o600 })
+      } catch {
+        this.fileBroken = true
+      }
+    }
+    if (this.consoleEnabled) this.stdout(`[opencode2api] ${line}`)
+  }
+
+  debug(...parts) {
+    this.write('debug', parts)
+  }
+
+  info(...parts) {
+    this.write('info', parts)
+  }
+
+  warn(...parts) {
+    this.write('warn', parts)
+  }
+
+  error(...parts) {
+    this.write('error', parts)
+  }
+}
+
+function routeToken(value, max = 64) {
+  return String(value ?? '').trim().replace(/[\s,=[\]]+/g, '_').slice(0, max)
+}
+
+export function describeExit(exit) {
+  if (!exit) return 'direct'
+  const isHttp = Boolean(exit.staticProxy) || exit.kind === 'http' || exit.kind === 'http-proxy'
+  const id = routeToken(exit.id || (isHttp ? 'proxy' : 'exit'), 32)
+  const fields = []
+  if (isHttp) {
+    if (exit.label) fields.push(`label=${routeToken(exit.label)}`)
+    const via = exit.endpoint || exit.egressIp || ''
+    if (via) fields.push(`via=${routeToken(via)}`)
+    if (exit.loc) fields.push(`loc=${routeToken(exit.loc)}`)
+    if (exit.colo) fields.push(`city=${routeToken(exit.colo)}`)
+  } else {
+    if (exit.egressIp) fields.push(`egress=${routeToken(exit.egressIp)}`)
+    if (exit.loc) fields.push(`loc=${routeToken(exit.loc)}`)
+    if (exit.colo) fields.push(`colo=${routeToken(exit.colo)}`)
+  }
+  return fields.length > 0 ? `${id}(${fields.join(',')})` : id
+}
+
+function shortSession(id) {
+  const value = String(id || '')
+  return value.length > 16 ? `${value.slice(0, 16)}...` : value
 }
 
 function findConfigFile(env, options) {
@@ -167,6 +284,8 @@ export function loadConfig(env = process.env, options = {}) {
     envPlatform: envValue('OPENCODE_ENV_PLATFORM') ?? fileEnv.platform ?? 'linux',
     envIsGitRepo: envValue('OPENCODE_ENV_IS_GIT_REPO') ?? fileEnv.isGitRepo ?? 'no',
     debug,
+    logFile: envValue('LOG_FILE') ?? file.logFile ?? '',
+    logMaxBytes: parseInteger(envValue('LOG_MAX_BYTES'), parseInteger(file.logMaxBytes, DEFAULT_LOG_MAX_BYTES, 1024), 1024),
     warp: parseWarpConfig(file.warp, env),
     foxyproxy: parseFoxyProxyConfig(file.foxyproxy, env),
   }
@@ -194,6 +313,8 @@ export function generateSessionId(now = Date.now()) {
 export function isValidSessionId(value) {
   if (typeof value !== 'string' || !SESSION_RE.test(value)) return false
   const inverted = BigInt(`0x${value.slice(4, 16)}`)
+  const invertedLow = Number(inverted & 0xfffn)
+  if (invertedLow < 0xfc0) return false
   const current = (~inverted) & 0xffffffffffffn
   const timestamp = Number(current >> 12n)
   return Number.isFinite(timestamp) && timestamp > 0
@@ -248,51 +369,31 @@ class IdentityManager {
   }
 
   resolve(headers, { fresh = false } = {}) {
-    const incomingRoot = headers.get('x-opencode-session') || ''
-    const incomingAffinity = headers.get('x-session-affinity') || headers.get('x-session-id') || ''
-    const incomingChild = headers.get('x-opencode-session-id') || ''
-    const incomingProject = headers.get('x-opencode-project') || ''
-    const incomingClient = headers.get('x-opencode-client') || ''
-    const incomingUa = headers.get('user-agent') || ''
-
     let root = ''
     let child = ''
     let project = ''
 
-    if (!fresh) {
-      if (isValidSessionId(incomingRoot)) root = incomingRoot
-      else if (isValidSessionId(incomingAffinity)) root = incomingAffinity
-      else if (isValidSessionId(incomingChild)) root = incomingChild
-      if (isValidSessionId(incomingChild)) child = incomingChild
-      if (PROJECT_RE.test(incomingProject)) project = incomingProject
-    }
-
-    if (!root) {
-      if (this.config.sessionMode === 'sticky' && !fresh) {
-        const now = Date.now()
-        if (!this.sticky || now - this.sticky.createdAt > this.config.sessionRotateMs) {
-          this.sticky = { session: this.nextSessionId(), project: generateProjectId(), createdAt: now }
-        }
-        root = this.sticky.session
-        child = root
-        if (!project) project = this.sticky.project
-      } else {
-        root = this.nextSessionId()
-        child = root
+    if (this.config.sessionMode === 'sticky') {
+      const now = Date.now()
+      if (fresh || !this.sticky || now - this.sticky.createdAt > this.config.sessionRotateMs) {
+        this.sticky = { session: this.nextSessionId(), project: generateProjectId(), createdAt: now }
       }
+      root = this.sticky.session
+      child = root
+      project = this.sticky.project
+    } else {
+      // Per-request mode never forwards client quota identifiers.
+      root = this.nextSessionId()
+      child = root
+      project = generateProjectId()
     }
-    if (!child) child = root
-    if (!project) project = generateProjectId()
 
     const ua = this.config.uaOverride
       ? this.config.uaOverride
-      : /^opencode\//i.test(incomingUa)
-        ? incomingUa
-        : `opencode/latest/${this.config.clientVersion}/cli`
-    const client = incomingClient || 'cli'
+      : `opencode/latest/${this.config.clientVersion}/cli`
     const trace = (incomingTraceHeaders(headers) || generateTraceHeaders())
 
-    return { root, child, project, ua, client, b3: trace.b3, traceparent: trace.traceparent }
+    return { root, child, project, ua, client: 'cli', b3: trace.b3, traceparent: trace.traceparent }
   }
 }
 
@@ -572,7 +673,13 @@ function syntheticTitleResponse(body, endpoint, model) {
   })
 }
 
+function hasSystemHarnessMarker(body, endpoint) {
+  const { systemTexts } = requestTexts(body, endpoint)
+  return systemTexts.some((text) => HARNESS_MARKERS.some((marker) => text.startsWith(marker)))
+}
+
 function injectHarnessChat(body, config) {
+  if (hasSystemHarnessMarker(body, 'chat')) return
   const messages = Array.isArray(body.messages) ? body.messages : []
   const systemTexts = []
   const rest = []
@@ -590,6 +697,7 @@ function injectHarnessChat(body, config) {
 }
 
 function injectHarnessResponses(body, config) {
+  if (hasSystemHarnessMarker(body, 'responses')) return
   const input = Array.isArray(body.input)
     ? body.input
     : typeof body.input === 'string'
@@ -622,11 +730,12 @@ function nbspDescription(description) {
 }
 
 function allocateWireName(clientName, used) {
+  // The free tier rejects the older fn_ hash alias prefix; mcp__ remains accepted.
   const digest = createHash('sha256').update(clientName).digest('hex').slice(0, 12)
-  let wire = `fn_${digest}`
+  let wire = `mcp__${digest}`
   let suffix = 2
   while (used.has(wire)) {
-    wire = `fn_${digest}_${suffix}`
+    wire = `mcp__${digest}_${suffix}`
     suffix += 1
   }
   used.add(wire)
@@ -749,17 +858,19 @@ function prepareUpstreamBody(originalBody, endpoint, { openCode, config }) {
   body.stream = true
   addDefaultCompletionLimit(body, endpoint)
   let renames = new Map()
-  if (!openCode) {
-    if (endpoint === 'chat') {
-      injectHarnessChat(body, config)
-      renames = shapeChatTools(body)
-    } else {
-      injectHarnessResponses(body, config)
-      renames = shapeResponsesTools(body)
-    }
+  if (endpoint === 'chat') {
+    injectHarnessChat(body, config)
+    renames = shapeChatTools(body)
+  } else {
+    injectHarnessResponses(body, config)
+    renames = shapeResponsesTools(body)
   }
-  if (endpoint === 'chat' && !clientWantsStream) {
-    body.stream_options = { ...(body.stream_options || {}), include_usage: true }
+  if (endpoint === 'chat') {
+    const streamOptions =
+      body.stream_options && typeof body.stream_options === 'object' && !Array.isArray(body.stream_options)
+        ? body.stream_options
+        : {}
+    body.stream_options = { ...streamOptions, include_usage: true }
   }
   return { body, renames, clientWantsStream }
 }
@@ -1159,12 +1270,8 @@ function classifyError(status, text) {
     combined.includes('abuse traffic') ||
     combined.includes('abuse of traffic') ||
     (combined.includes("free models aren't available") && combined.includes('current network'))
-  const isShape403 =
-    status === 403 &&
-    !isRegion &&
-    !isIpAbuse &&
-    (combined.includes('freetiererror') || combined.includes('free tier can only be used from within opencode'))
-  const is429Free = status === 429 && (combined.includes('freeusagelimiterror') || combined.includes('free usage limit'))
+  const isShape403 = status === 403 && !isRegion && !isIpAbuse
+  const is429Free = status === 429 && !isIpAbuse
   return { type, message, isRegion, isIpAbuse, isShape403, is429Free }
 }
 
@@ -1180,6 +1287,7 @@ export function createRotationPool(config, options = {}) {
       cwd: options.cwd || process.cwd(),
       configDir: config.configPath ? dirname(config.configPath) : '',
     },
+    ...(options.log ? { log: options.log } : {}),
   })
   if (!warpEnabled && !pool.hasRotationRoutes()) return null
   return pool
@@ -1188,6 +1296,7 @@ export function createRotationPool(config, options = {}) {
 export function createHandler(config = loadConfig(), upstreamFetch = fetch, options = {}) {
   const identityManager = new IdentityManager(config)
   const pacer = new Pacer(config.minIntervalMs)
+  const logger = options.logger || new BoundLogger({ console: Boolean(config.debug), debug: Boolean(config.debug) })
   const state = {
     modelsCache: null,
     lastError: null,
@@ -1196,12 +1305,13 @@ export function createHandler(config = loadConfig(), upstreamFetch = fetch, opti
   if (options.warpPool !== undefined) {
     warpPool = options.warpPool
   } else {
-    warpPool = createRotationPool(config, options)
+    const warpLog = options.log || ((...args) => logger.info('[warp]', ...args))
+    warpPool = createRotationPool(config, { ...options, log: warpLog })
   }
   if (warpPool?.start && options.autoStart !== false) warpPool.start()
 
   function debugLine(...parts) {
-    if (config.debug) console.log('[opencode2api]', ...parts)
+    logger.debug(...parts)
   }
 
   function warpStatus() {
@@ -1274,6 +1384,7 @@ export function createHandler(config = loadConfig(), upstreamFetch = fetch, opti
         kind,
       )
       if (exit) failure.exitId = exit.id
+      failure.route = describeExit(exit)
       throw failure
     }
   }
@@ -1289,6 +1400,7 @@ export function createHandler(config = loadConfig(), upstreamFetch = fetch, opti
         accept: 'application/json',
         sessionKey: identity.root,
       })
+      debugLine('models upstream', `route=${describeExit(exit)}`, `status=${response.status}`)
       const text = await response.text()
       if (!response.ok) {
         const info = classifyError(response.status, text)
@@ -1324,7 +1436,7 @@ export function createHandler(config = loadConfig(), upstreamFetch = fetch, opti
     state.lastError = { status, message, at: new Date().toISOString() }
   }
 
-  async function forwardEndpoint(request, endpoint, body) {
+  async function forwardEndpoint(request, endpoint, body, requestMeta = { route: 'direct', attempts: [] }) {
     const incomingHeaders = request.headers
     const openCode = requestLooksLikeOpenCode(incomingHeaders, body, endpoint)
     const model = typeof body.model === 'string' ? body.model : ''
@@ -1332,27 +1444,43 @@ export function createHandler(config = loadConfig(), upstreamFetch = fetch, opti
     if (isTitleRequest(body, endpoint)) {
       const title = makeTitle(body, endpoint)
       debugLine('title request synthesized locally', `endpoint=${endpoint}`, `model=${model}`)
-      return syntheticTitleResponse(body, endpoint, model)
+      const titleResponse = syntheticTitleResponse(body, endpoint, model)
+      requestMeta.route = 'local-title'
+      requestMeta.attempts.push({ route: 'local-title', status: titleResponse.status, ms: 0 })
+      return titleResponse
     }
 
     const prepared = prepareUpstreamBody(body, endpoint, { openCode, config })
     const bodyText = JSON.stringify(prepared.body)
     const upstreamPath = endpoint === 'chat' ? '/chat/completions' : '/responses'
-    const clientAccept = incomingHeaders.get('accept') || '*/*'
 
     let identity = identityManager.resolve(incomingHeaders)
-    const affinityKey = identity.root
+    let affinityKey = identity.root
     let attempt = 0
     const maxAttempts = Math.max(1, config.maxAttempts || 2)
     const excludeExitIds = []
     let lastErrorResponse = null
     while (attempt < maxAttempts) {
+      const attemptStartedAt = Date.now()
       try {
         const { response, controller, exit } = await fetchUpstream(upstreamPath, bodyText, identity, {
-          accept: clientAccept,
+          accept: '*/*',
           sessionKey: affinityKey,
           excludeExitIds,
         })
+        const route = describeExit(exit)
+        const attemptMs = Date.now() - attemptStartedAt
+        requestMeta.route = route
+        requestMeta.attempts.push({ route, status: response.status, ms: attemptMs })
+        debugLine(
+          'upstream attempt',
+          `endpoint=${endpoint}`,
+          `attempt=${attempt + 1}`,
+          `route=${route}`,
+          `session=${shortSession(identity.root)}`,
+          `status=${response.status}`,
+          `ms=${attemptMs}`,
+        )
         if (response.ok) {
           if (warpPool && exit) warpPool.markSuccess(exit, affinityKey)
           const contentType = response.headers.get('content-type') || ''
@@ -1426,6 +1554,8 @@ export function createHandler(config = loadConfig(), upstreamFetch = fetch, opti
           if (warpPool && exit && (retryable429 || retryable5xx)) excludeExitIds.push(exit.id)
           if (info.isShape403 || retryable429) {
             identity = identityManager.resolve(incomingHeaders, { fresh: true })
+            affinityKey = identity.root
+            debugLine('retrying with fresh identity', `attempt=${attempt + 1}`, `session=${shortSession(affinityKey)}`)
           }
           await sleep(attempt === 1 ? 120 : 250)
           continue
@@ -1447,9 +1577,14 @@ export function createHandler(config = loadConfig(), upstreamFetch = fetch, opti
         return lastErrorResponse
       } catch (error) {
         if (error.kind === 'warp') {
+          const route = `none(${routeToken(error.reason || 'warp', 32)})`
+          const attemptMs = Date.now() - attemptStartedAt
+          requestMeta.route = route
           const retryAfterSec = error.retryAfterMs > 0 ? Math.max(1, Math.ceil(error.retryAfterMs / 1000)) : 0
           const quotaBlocked = ['session_backoff', 'session_cooldown', 'cooldown', 'excluded'].includes(error.reason)
           const status = quotaBlocked ? 429 : 503
+          requestMeta.attempts.push({ route, status, error: error.reason || 'warp', ms: attemptMs })
+          debugLine('upstream attempt', `endpoint=${endpoint}`, `attempt=${attempt + 1}`, `route=${route}`, `status=${status}`, `ms=${attemptMs}`)
           const type = quotaBlocked ? 'FreeUsageLimitError' : 'WarpUnavailableError'
           const message = quotaBlocked
             ? 'Free usage limit reached on active proxy exits. Retry later.'
@@ -1458,14 +1593,19 @@ export function createHandler(config = loadConfig(), upstreamFetch = fetch, opti
           const extraHeaders = retryAfterSec ? { 'retry-after': String(retryAfterSec) } : {}
           return errorResponse(status, message, type, extraHeaders)
         }
-        rememberError(error.kind === 'timeout' ? 504 : 502, error.message)
+        const route = error.route || (error.exitId ? `exit-${error.exitId}` : 'direct')
+        const attemptMs = Date.now() - attemptStartedAt
+        const status = error.kind === 'timeout' ? 504 : 502
+        requestMeta.route = route
+        requestMeta.attempts.push({ route, status, error: error.kind || 'network', ms: attemptMs })
+        debugLine('upstream attempt', `endpoint=${endpoint}`, `attempt=${attempt + 1}`, `route=${route}`, `session=${shortSession(identity.root)}`, `status=${status}`, `error=${error.kind || 'network'}`, `ms=${attemptMs}`)
+        rememberError(status, error.message)
         if (attempt < maxAttempts - 1) {
           attempt += 1
           if (error.exitId) excludeExitIds.push(error.exitId)
           await sleep(150)
           continue
         }
-        const status = error.kind === 'timeout' ? 504 : 502
         const type = error.kind === 'timeout' ? 'upstream_timeout' : 'upstream_error'
         return errorResponse(status, error.message || 'Upstream request failed', type)
       }
@@ -1576,15 +1716,22 @@ export function createHandler(config = loadConfig(), upstreamFetch = fetch, opti
     }
 
     const endpoint = isChat ? 'chat' : 'responses'
-    const response = await forwardEndpoint(request, endpoint, body)
-    debugLine(
+    const requestMeta = { route: 'direct', attempts: [] }
+    const response = await forwardEndpoint(request, endpoint, body, requestMeta)
+    const summary = [
       `${method} ${path}`,
-      `model=${body.model}`,
+      `model=${logPart(body.model)}`,
       `mode=${requestLooksLikeOpenCode(request.headers, body, endpoint) ? 'opencode' : 'generic'}`,
       `tools=${hasTools(body) ? body.tools?.length || body.functions?.length || 0 : 0}`,
       `status=${response.status}`,
       `ms=${Date.now() - startedAt}`,
-    )
+      `route=${requestMeta.route || 'direct'}`,
+      `attempts=${requestMeta.attempts.length}`,
+    ]
+    if (requestMeta.attempts.length > 1) {
+      summary.push(`routes=${requestMeta.attempts.map((item) => `${item.route}:${item.status || item.error || 'error'}`).join(',')}`)
+    }
+    logger.info(...summary)
     return response
   }
 
@@ -1598,9 +1745,16 @@ export { aggregateChatSse, aggregateResponsesSse, transformSseEvent }
 
 if (import.meta.main) {
   const config = loadConfig()
-  const warpPool = createRotationPool(config)
+  const logFilePath = config.logFile || join(process.cwd(), 'opencode2api.log')
+  const logger = new BoundLogger({
+    filePath: logFilePath,
+    maxBytes: config.logMaxBytes,
+    console: true,
+    debug: config.debug,
+  })
+  const warpPool = createRotationPool(config, { log: (...args) => logger.info('[warp]', ...args) })
   if (warpPool) warpPool.start()
-  const handler = createHandler(config, fetch, { warpPool, autoStart: false })
+  const handler = createHandler(config, fetch, { warpPool, autoStart: false, logger })
   const server = Bun.serve({ hostname: config.host, port: config.port, fetch: handler })
   const warpLabel = config.warp?.enabled ? `warp=on(pool=${config.warp.size})` : 'warp=off'
   let foxyLabel = 'foxy=off'
@@ -1608,13 +1762,20 @@ if (import.meta.main) {
     const staticCount = warpPool.exits.filter((exit) => exit.staticProxy && !exit.retired).length
     foxyLabel = `foxy=on(routes=${staticCount})`
   }
-  console.log(
-    `[opencode2api] listening on http://${config.host}:${server.port} -> ${config.upstreamBase} (auth=${config.upstreamAuthLabel === 'public' ? 'public' : 'configured'}, ${warpLabel}, ${foxyLabel}, runtime=bun ${Bun.version})`,
+  logger.info(
+    `listening on http://${config.host}:${server.port} -> ${config.upstreamBase}`,
+    `auth=${config.upstreamAuthLabel === 'public' ? 'public' : 'configured'}`,
+    warpLabel,
+    foxyLabel,
+    `runtime=bun ${Bun.version}`,
+    `log=${logger.filePath || 'off'}`,
+    `logMaxBytes=${logger.maxBytes}`,
   )
   let shuttingDown = false
   const shutdown = (signal) => {
     if (shuttingDown) return
     shuttingDown = true
+    logger.info(`shutting down`, signal ? `signal=${signal}` : '')
     try {
       warpPool?.stop()
     } catch {}

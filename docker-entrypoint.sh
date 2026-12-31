@@ -16,4 +16,7 @@ if [ ! -s "$key_file" ]; then
 fi
 chmod 600 "$key_file" 2>/dev/null || true
 export API_KEY_FILE="$key_file"
+log_file="${LOG_FILE:-${state_dir}/opencode2api.log}"
+mkdir -p "$(dirname "$log_file")"
+export LOG_FILE="$log_file"
 exec /usr/local/bin/opencode2api "$@"

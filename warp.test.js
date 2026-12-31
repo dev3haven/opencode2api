@@ -14,7 +14,7 @@ import {
   parseRetryAfterMs,
   registerWarpDevice,
 } from './warp.js'
-import { createHandler, loadConfig } from './bun.js'
+import { BoundLogger, createHandler, loadConfig } from './bun.js'
 
 function makeClock(start = 1_000_000) {
   let now = start
@@ -511,8 +511,8 @@ describe('handler integration with a warp pool', () => {
   })
 
   test('429 retries on another warp exit, excludes the first exit and marks 429', async () => {
-    const exitA = { id: 'warp-1', proxyUrl: 'http://127.0.0.1:24555' }
-    const exitB = { id: 'warp-2', proxyUrl: 'http://127.0.0.1:24556' }
+    const exitA = { id: 'warp-1', proxyUrl: 'http://127.0.0.1:24555', egressIp: '2001:db8::1', loc: 'US', colo: 'SJC' }
+    const exitB = { id: 'warp-2', proxyUrl: 'http://127.0.0.1:24556', egressIp: '2001:db8::2', loc: 'US', colo: 'SJC' }
     const pool = {
       calls: [],
       quota: [],
@@ -540,15 +540,23 @@ describe('handler integration with a warp pool', () => {
       return sseResponse()
     }
     const cfg = makeHandlerConfig({ maxAttempts: 2, warp: { ...loadConfig({}).warp, enabled: true } })
-    const handler = createHandler(cfg, fetchMock, { warpPool: pool, autoStart: false })
+    const lines = []
+    const logger = new BoundLogger({ console: true, stdout: (line) => lines.push(line) })
+    const handler = createHandler(cfg, fetchMock, { warpPool: pool, autoStart: false, logger })
     const res = await handler(openCodeRequest(openCodeChatBody()))
     expect(res.status).toBe(200)
     expect(pool.calls.length).toBe(2)
     expect(pool.calls[0].options.excludeExitIds).toEqual([])
     expect(pool.calls[1].options.excludeExitIds).toContain('warp-1')
+    expect(pool.calls[0].sessionKey).not.toBe(pool.calls[1].sessionKey)
     expect(pool.quota.length).toBe(1)
     expect(pool.quota[0].id).toBe('warp-1')
+    expect(pool.quota[0].sessionKey).toBe(pool.calls[0].sessionKey)
     expect(pool.quota[0].retryAfterMs).toBe(2000)
+    const requestLine = lines.find((line) => line.includes('POST /v1/chat/completions'))
+    expect(requestLine).toContain('route=warp-2(egress=2001:db8::2,loc=US,colo=SJC)')
+    expect(requestLine).toContain('routes=')
+    expect(requestLine).toContain('warp-1(egress=2001:db8::1,loc=US,colo=SJC):429')
   })
 
   test('blocked warp session returns 429 with retry-after', async () => {

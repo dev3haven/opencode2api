@@ -15,6 +15,8 @@
   "maxAttempts": 2,
   "retryOn429": true,
   "debug": false,
+  "logFile": "",
+  "logMaxBytes": 1048576,
   "env": {
     "cwd": "/root",
     "platform": "linux",
