@@ -26,5 +26,6 @@ Thumbs.db
 # Local OpenCode and agent configuration
 .opencode/
 .agents/
+.agent-compose/
 .serena/
 AGENTS.md
