@@ -30,7 +30,7 @@ if (options.help) {
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const entry = resolve(options.entry || join(root, 'bun.js'))
-const exeName = process.platform === 'win32' ? 'bunbun.exe' : 'bunbun'
+const exeName = process.platform === 'win32' ? 'opencode2api.exe' : 'opencode2api'
 const output = resolve(options.output || join(root, 'dist', exeName))
 mkdirSync(dirname(output), { recursive: true })
 

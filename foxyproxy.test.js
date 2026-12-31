@@ -13,7 +13,7 @@ import { WarpPool } from './warp.js'
 import { createHandler, createRotationPool, loadConfig } from './bun.js'
 
 function makeTempDir() {
-  return mkdtempSync(join(tmpdir(), 'bunbun-foxy-'))
+  return mkdtempSync(join(tmpdir(), 'opencode2api-foxy-'))
 }
 
 function foxyDocument(proxies) {

@@ -1,4 +1,4 @@
-# bunbun
+# opencode2api
 
 Local OpenAI-compatible proxy for OpenCode free models. It runs on Bun, keeps the client/upstream protocol compatible with OpenCode V2, supports Chat Completions and Responses API, and includes optional egress rotation through a Cloudflare WARP IPv6 pool (disabled by default) and FoxyProxy HTTP proxy export files.
 
@@ -33,8 +33,8 @@ The default listen port is `47821`. Docker Compose publishes loopback-only host 
 | Variant | Host URL | Container port |
 | --- | --- | --- |
 | Script / compiled binary | `http://127.0.0.1:47821` | - |
-| Compose direct (`bunbun`) | `http://127.0.0.1:47823` | `47821` |
-| Compose WARP (`bunbun-warp`) | `http://127.0.0.1:47822` | `47821` |
+| Compose direct (`opencode2api`) | `http://127.0.0.1:47823` | `47821` |
+| Compose WARP (`opencode2api-warp`) | `http://127.0.0.1:47822` | `47821` |
 
 The ports use a high contiguous unassigned block below the standard `49152-65535` client range to avoid common development-tool defaults and collisions with popular software. All host bindings use `127.0.0.1`; change `PORT` or the Compose port mappings if a port is already in use on your machine.
 
@@ -73,19 +73,21 @@ curl.exe http://127.0.0.1:47821/v1/models
 
 ```powershell
 & "$env:USERPROFILE\.bun\bin\bun.exe" scripts/build-binary.mjs
-# Output: dist/bunbun.exe (or dist/bunbun), plus dist/config.json and dist/bin/wireproxy(.exe)
-.\dist\bunbun.exe
+# Output: dist/opencode2api.exe (or dist/opencode2api), plus dist/config.json and dist/bin/wireproxy(.exe)
+.\dist\opencode2api.exe
 ```
 
 The compiled executable embeds the source and the harness asset. It looks for `config.json` next to the executable (or in the current directory), and for `bin/wireproxy(.exe)` next to the executable. Rebuild after changing source code:
 
 ```powershell
-& "$env:USERPROFILE\.bun\bin\bun.exe" scripts/build-binary.mjs --out dist/bunbun.exe
+& "$env:USERPROFILE\.bun\bin\bun.exe" scripts/build-binary.mjs --out dist/opencode2api.exe
 ```
 
 ## Run mode 3: Docker Compose
 
-Compose uses the published multi-platform image `ghcr.io/dev3haven/opencode2api:1.1.0`, which is built by the release workflow for tag `release/1.1.0`. It starts the proxy, persists its API key in a named volume, mounts `./data` at `/data`, and generates a ready OpenCode provider config under `./data/`. If you place a FoxyProxy export at `data/foxyproxy.json`, both services load its active HTTP proxy routes after a restart. A missing or empty file is ignored and the service still starts normally. The compose stack maps `host.docker.internal` to the host gateway, so proxy entries using that hostname work inside containers; on native Windows runs you can map it to loopback with `FOXYPROXY_HOST_ALIASES=host.docker.internal=127.0.0.1`.
+Compose uses the published multi-platform image `ghcr.io/dev3haven/opencode2api:2.0.0`, which is built by the release workflow for tag `release/2.0.0`. It starts the proxy, persists its API key in a named volume, mounts `./data` at `/data`, and generates a ready OpenCode provider config under `./data/`. If you place a FoxyProxy export at `data/foxyproxy.json`, both services load its active HTTP proxy routes after a restart. A missing or empty file is ignored and the service still starts normally. The compose stack maps `host.docker.internal` to the host gateway, so proxy entries using that hostname work inside containers; on native Windows runs you can map it to loopback with `FOXYPROXY_HOST_ALIASES=host.docker.internal=127.0.0.1`.
+
+Version `2.0.0` renames the project codename and changes the default environment variable prefix to `OPENCODE2API_`, provider ids to `opencode2api` and `opencode2api-warp`, and Compose resources to the `opencode2api` project. When upgrading from 1.x, recreate the Compose stack and regenerate provider configs.
 
 ```powershell
 # Direct mode (WARP disabled), default profile
@@ -103,19 +105,19 @@ Direct mode endpoints:
 
 - Proxy: `http://127.0.0.1:47823`
 - Generated OpenCode provider file: `data/direct/opencode.json`
-- Key file: `data/direct/bunbun.key`
-- Provider id: `bunbun`
+- Key file: `data/direct/opencode2api.key`
+- Provider id: `opencode2api`
 
 WARP mode endpoints:
 
 - Proxy: `http://127.0.0.1:47822`
 - Generated OpenCode provider file: `data/warp/opencode.json`
-- Key file: `data/warp/bunbun-warp.key`
-- Provider id: `bunbun-warp`
+- Key file: `data/warp/opencode2api-warp.key`
+- Provider id: `opencode2api-warp`
 
-The generated provider config references the matching key file as `apiKey`: `{file:bunbun.key}` for direct mode and `{file:bunbun-warp.key}` for WARP mode.
+The generated provider config references the matching key file as `apiKey`: `{file:opencode2api.key}` for direct mode and `{file:opencode2api-warp.key}` for WARP mode.
 
-Copy the `bunbun` (or `bunbun-warp`) provider block into your global `~/.config/opencode/opencode.json` under `providers`, and place the matching key file next to it. The generator writes OpenCode V2 format (`providers`, `package`, `settings`, `models`, `capabilities`, `limit`, and `package: @opencode/ai/providers/openai-compatible/responses` for Responses-only models).
+Copy the `opencode2api` (or `opencode2api-warp`) provider block into your global `~/.config/opencode/opencode.json` under `providers`, and place the matching key file next to it. The generator writes OpenCode V2 format (`providers`, `package`, `settings`, `models`, `capabilities`, `limit`, and `package: @opencode/ai/providers/openai-compatible/responses` for Responses-only models).
 
 Environment variables supported by Compose services:
 
@@ -130,7 +132,7 @@ The container runs as non-root uid `1001`, uses `/ready` as its health check, an
 
 ## Configuration
 
-Configuration can be supplied through `config.json`, environment variables, or both. Environment variables override the file. `BUNBUN_CONFIG` selects a config path; by default `config.json` is searched in the working directory, next to the script, and next to the executable.
+Configuration can be supplied through `config.json`, environment variables, or both. Environment variables override the file. `OPENCODE2API_CONFIG` selects a config path; by default `config.json` is searched in the working directory, next to the script, and next to the executable.
 
 See `config.json` for the full default configuration. Key options:
 
@@ -196,14 +198,14 @@ The generator can create or merge a provider config:
 ```powershell
 & "$env:USERPROFILE\.bun\bin\bun.exe" scripts/generate-opencode-config.mjs `
   --url http://127.0.0.1:47821 `
-  --provider bunbun `
+  --provider opencode2api `
   --out data/direct/opencode.json `
-  --key-file data/direct/bunbun.key
+  --key-file data/direct/opencode2api.key
 ```
 
 Use `--merge <path-to-opencode.json>` to merge the provider into an existing OpenCode V2 config while preserving unrelated providers and settings. Without `--key-file`, the generated provider uses no client API key.
 
-Example model references after adding the provider: `bunbun/deepseek-v4.1-flash-free`, `bunbun/mimo-v2.6-flash-free`, `bunbun/flint-v1.1-free`.
+Example model references after adding the provider: `opencode2api/deepseek-v4.1-flash-free`, `opencode2api/mimo-v2.6-flash-free`, `opencode2api/flint-v1.1-free`.
 
 ## Cloudflare WARP mode
 
@@ -242,7 +244,7 @@ Known external limitations verified during live testing:
 - `Dockerfile`, `docker-entrypoint.sh`, `compose.yaml`, `.dockerignore`: container and Compose setup.
 - `start-proxy.ps1`: Windows background helper.
 - `bin/wireproxy.exe`: installed Windows WARP helper.
-- `dist/bunbun.exe`: compiled Windows binary, with `dist/config.json` and `dist/bin/wireproxy.exe`.
+- `dist/opencode2api.exe`: compiled Windows binary, with `dist/config.json` and `dist/bin/wireproxy.exe`.
 
 ## Verification
 
@@ -259,9 +261,9 @@ Verified results during implementation:
 - Live generic Chat Completions and Responses requests through direct mode returned `200` (streaming and non-streaming).
 - Authentic OpenCode V2 requests passed through unchanged for chat and responses models.
 - `muse-ember-1.1-free` routed to `/v1/responses` and returned the expected upstream region block `403 RegionError`.
-- Compiled Windows binary `dist/bunbun.exe` served `/health`, `/v1/models` (10 free models), and a live chat request returning `200`.
+- Compiled Windows binary `dist/opencode2api.exe` served `/health`, `/v1/models` (10 free models), and a live chat request returning `200`.
 - `config.json`, environment overrides and WARP pool behavior are covered by tests.
-- Docker image `ghcr.io/dev3haven/opencode2api:1.1.0` is built by the release workflow; the direct and WARP Compose profiles are configured to become healthy and generate 10-model OpenCode configs.
+- Docker image `ghcr.io/dev3haven/opencode2api:2.0.0` is built by the release workflow; the direct and WARP Compose profiles are configured to become healthy and generate 10-model OpenCode configs.
 - Compose direct profile completed a real OpenCode run through generated `data/direct/opencode.json` with output `compose-direct-ok`.
 - Compose WARP profile created two WARP exits (`warp=on(pool=2)`), generated `data/warp/opencode.json`, and completed a real OpenCode run with output `compose-warp-ok` (exit success counters confirmed on `/ready`).
 - Compose FoxyProxy test temporarily mounted a 33-route FoxyProxy export at `data/foxyproxy.json`; `/ready` reported `staticProxyCount=33`, `usableCount=33`, and a real OpenCode run through the generated direct config returned `compose-foxy-ok`. The temporary export was removed afterwards; the project starts normally with no FoxyProxy file.
@@ -282,12 +284,12 @@ The implementation is based on direct protocol checks and offline/live verificat
 - Workflow: `.github/workflows/ci.yml`.
 - Pushes to `main` and pull requests run unit tests, validate `compose.yaml`, and verify the multi-platform Docker build without publishing.
 - Pushing a tag matching `release/x.x.x` or `release/x.x.x.x` validates the tag, builds `linux/amd64` and `linux/arm64` images on native runners, and publishes a multi-platform manifest to `ghcr.io/dev3haven/opencode2api:<version>`.
-- The published image tag is exactly the version from the release tag, for example `release/1.1.0` produces `ghcr.io/dev3haven/opencode2api:1.1.0`. No floating `latest` tag is published.
+- The published image tag is exactly the version from the release tag, for example `release/2.0.0` produces `ghcr.io/dev3haven/opencode2api:2.0.0`. No floating `latest` tag is published.
 - Example release command:
 
 ```sh
-git tag release/1.1.0
-git push origin release/1.1.0
+git tag release/2.0.0
+git push origin release/2.0.0
 ```
 
 ## Notes on cleanup

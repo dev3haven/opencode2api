@@ -6,14 +6,14 @@ const RESPONSES_PACKAGE = '@opencode/ai/providers/openai-compatible/responses'
 
 function parseArgs(argv) {
   const options = {
-    url: process.env.BUNBUN_URL || 'http://127.0.0.1:47821',
-    provider: process.env.BUNBUN_PROVIDER || 'bunbun',
-    out: process.env.BUNBUN_OPENCODE_OUT || 'opencode.json',
+    url: process.env.OPENCODE2API_URL || 'http://127.0.0.1:47821',
+    provider: process.env.OPENCODE2API_PROVIDER || 'opencode2api',
+    out: process.env.OPENCODE2API_OUT || 'opencode.json',
     keySource: '',
     keyFile: '',
-    apiKey: process.env.BUNBUN_API_KEY || '',
-    providerBaseUrl: process.env.BUNBUN_PROVIDER_BASE_URL || '',
-    providerName: process.env.BUNBUN_PROVIDER_NAME || '',
+    apiKey: process.env.OPENCODE2API_API_KEY || '',
+    providerBaseUrl: process.env.OPENCODE2API_PROVIDER_BASE_URL || '',
+    providerName: process.env.OPENCODE2API_PROVIDER_NAME || '',
     merge: '',
     timeoutMs: 30000,
   }

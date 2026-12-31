@@ -149,7 +149,7 @@ describe('warp helpers', () => {
   })
 
   test('findWireproxyPath returns explicit path when it exists', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'bunbun-wireproxy-test-'))
+    const dir = mkdtempSync(join(tmpdir(), 'opencode2api-wireproxy-test-'))
     try {
       const binary = join(dir, process.platform === 'win32' ? 'wireproxy.exe' : 'wireproxy')
       writeFileSync(binary, 'stub')
@@ -428,7 +428,7 @@ describe('config loading for warp', () => {
   })
 
   test('config file enables warp and env overrides take precedence', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'bunbun-config-test-'))
+    const dir = mkdtempSync(join(tmpdir(), 'opencode2api-config-test-'))
     try {
       const path = join(dir, 'config.json')
       writeFileSync(path, JSON.stringify({
@@ -437,7 +437,7 @@ describe('config loading for warp', () => {
         maxAttempts: 4,
         warp: { enabled: true, poolSize: 3, stack: 'ipv4', quotaThreshold: 7 },
       }))
-      const cfg = loadConfig({ BUNBUN_CONFIG: path, WARP_ENABLED: '0', WARP_POOL_SIZE: '5' })
+      const cfg = loadConfig({ OPENCODE2API_CONFIG: path, WARP_ENABLED: '0', WARP_POOL_SIZE: '5' })
       expect(cfg.port).toBe(8899)
       expect(cfg.upstreamBase).toBe('https://file.test/v1')
       expect(cfg.maxAttempts).toBe(4)

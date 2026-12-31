@@ -1,7 +1,7 @@
-name: bunbun
+name: opencode2api
 services:
-  bunbun:
-    image: ghcr.io/dev3haven/opencode2api:1.1.0
+  opencode2api:
+    image: ghcr.io/dev3haven/opencode2api:2.0.0
     restart: unless-stopped
     environment:
       HOST: 0.0.0.0
@@ -14,7 +14,7 @@ services:
       - "host.docker.internal:host-gateway"
     ports: ["127.0.0.1:47823:47821"]
     volumes:
-      - bunbun_state:/var/lib/bunbun
+      - opencode2api_state:/var/lib/opencode2api
       - ./data:/data:ro
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:47821/ready"]
@@ -25,17 +25,17 @@ services:
   config-init-direct:
     image: oven/bun:1.5.0-alpine
     depends_on:
-      bunbun: { condition: service_healthy }
+      opencode2api: { condition: service_healthy }
     volumes:
-      - bunbun_state:/state:ro
+      - opencode2api_state:/state:ro
       - ./data/direct:/out
       - ./scripts/generate-opencode-config.mjs:/opt/generate-opencode-config.mjs:ro
     entrypoint: ["bun", "/opt/generate-opencode-config.mjs"]
-    command: ["--url", "http://bunbun:47821", "--out", "/out/opencode.json", "--provider", "bunbun", "--key-source", "/state/api-key", "--key-file", "/out/bunbun.key", "--provider-base-url", "http://127.0.0.1:47823/v1", "--provider-name", "bunbun (Docker direct)"]
+    command: ["--url", "http://opencode2api:47821", "--out", "/out/opencode.json", "--provider", "opencode2api", "--key-source", "/state/api-key", "--key-file", "/out/opencode2api.key", "--provider-base-url", "http://127.0.0.1:47823/v1", "--provider-name", "opencode2api (Docker direct)"]
     restart: "no"
-  bunbun-warp:
+  opencode2api-warp:
     profiles: ["warp"]
-    image: ghcr.io/dev3haven/opencode2api:1.1.0
+    image: ghcr.io/dev3haven/opencode2api:2.0.0
     restart: unless-stopped
     environment:
       HOST: 0.0.0.0
@@ -51,7 +51,7 @@ services:
       - "host.docker.internal:host-gateway"
     ports: ["127.0.0.1:47822:47821"]
     volumes:
-      - bunbun_warp_state:/var/lib/bunbun
+      - opencode2api_warp_state:/var/lib/opencode2api
       - ./data:/data:ro
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:47821/ready"]
@@ -63,14 +63,14 @@ services:
     profiles: ["warp"]
     image: oven/bun:1.5.0-alpine
     depends_on:
-      bunbun-warp: { condition: service_healthy }
+      opencode2api-warp: { condition: service_healthy }
     volumes:
-      - bunbun_warp_state:/state:ro
+      - opencode2api_warp_state:/state:ro
       - ./data/warp:/out
       - ./scripts/generate-opencode-config.mjs:/opt/generate-opencode-config.mjs:ro
     entrypoint: ["bun", "/opt/generate-opencode-config.mjs"]
-    command: ["--url", "http://bunbun-warp:47821", "--out", "/out/opencode.json", "--provider", "bunbun-warp", "--key-source", "/state/api-key", "--key-file", "/out/bunbun-warp.key", "--provider-base-url", "http://127.0.0.1:47822/v1", "--provider-name", "bunbun (Docker WARP)"]
+    command: ["--url", "http://opencode2api-warp:47821", "--out", "/out/opencode.json", "--provider", "opencode2api-warp", "--key-source", "/state/api-key", "--key-file", "/out/opencode2api-warp.key", "--provider-base-url", "http://127.0.0.1:47822/v1", "--provider-name", "opencode2api (Docker WARP)"]
     restart: "no"
 volumes:
-  bunbun_state:
-  bunbun_warp_state:
+  opencode2api_state:
+  opencode2api_warp_state:

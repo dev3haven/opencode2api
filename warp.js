@@ -548,7 +548,7 @@ export class WarpPool {
       stack: this.stack,
       endpoint: device.endpoint,
     })
-    const tempDir = mkdtempSync(join(tmpdir(), 'bunbun-warp-'))
+    const tempDir = mkdtempSync(join(tmpdir(), 'opencode2api-warp-'))
     const configPath = join(tempDir, 'wireproxy.conf')
     writeFileSync(configPath, config, { encoding: 'utf8', mode: 0o600 })
     let child

@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-state_dir="${BUNBUN_STATE_DIR:-/var/lib/bunbun}"
+state_dir="${OPENCODE2API_STATE_DIR:-/var/lib/opencode2api}"
 key_file="${API_KEY_FILE:-${state_dir}/api-key}"
 if [ ! -s "$key_file" ]; then
   mkdir -p "$(dirname "$key_file")"
@@ -16,4 +16,4 @@ if [ ! -s "$key_file" ]; then
 fi
 chmod 600 "$key_file" 2>/dev/null || true
 export API_KEY_FILE="$key_file"
-exec /usr/local/bin/bunbun "$@"
+exec /usr/local/bin/opencode2api "$@"

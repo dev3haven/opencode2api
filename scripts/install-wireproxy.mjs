@@ -103,7 +103,7 @@ async function main() {
     if (!expected) throw new Error(`No pinned checksum for ${asset}`)
     const base = options.url.replace(/^https:\/\/github\.com\/windtf\/wireproxy\/releases\/download\/v[^/]+/, BASE_URL)
     const assetUrl = options.version === VERSION ? `${base}/${asset}` : `${base.replace(/\/v[^/]+$/, `/v${options.version}`)}/${asset}`
-    tempDir = mkdtempSync(join(tmpdir(), 'bunbun-wireproxy-'))
+    tempDir = mkdtempSync(join(tmpdir(), 'opencode2api-wireproxy-'))
     archivePath = join(tempDir, asset)
     console.log(`Downloading ${assetUrl}`)
     const response = await fetch(assetUrl, { signal: AbortSignal.timeout(60000) })
@@ -124,7 +124,7 @@ async function main() {
     }
   }
 
-  if (!tempDir) tempDir = mkdtempSync(join(tmpdir(), 'bunbun-wireproxy-'))
+  if (!tempDir) tempDir = mkdtempSync(join(tmpdir(), 'opencode2api-wireproxy-'))
   const extractDir = join(tempDir, 'extract')
   mkdirSync(extractDir, { recursive: true })
   const tar = spawnSync('tar', ['-xzf', archivePath, '-C', extractDir], { encoding: 'utf8' })

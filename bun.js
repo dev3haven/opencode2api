@@ -39,7 +39,7 @@ function parseBoolean(value, fallback = false) {
 }
 
 function findConfigFile(env, options) {
-  const explicit = options.configPath || (env.BUNBUN_CONFIG && env.BUNBUN_CONFIG !== '' ? env.BUNBUN_CONFIG : '')
+  const explicit = options.configPath || (env.OPENCODE2API_CONFIG && env.OPENCODE2API_CONFIG !== '' ? env.OPENCODE2API_CONFIG : '')
   if (explicit) return explicit
   const useDefault = options.useDefaultConfig ?? (env === process.env)
   if (!useDefault) return ''
@@ -1201,7 +1201,7 @@ export function createHandler(config = loadConfig(), upstreamFetch = fetch, opti
   if (warpPool?.start && options.autoStart !== false) warpPool.start()
 
   function debugLine(...parts) {
-    if (config.debug) console.log('[bunbun]', ...parts)
+    if (config.debug) console.log('[opencode2api]', ...parts)
   }
 
   function warpStatus() {
@@ -1496,7 +1496,7 @@ export function createHandler(config = loadConfig(), upstreamFetch = fetch, opti
       return jsonResponse({
         ok: true,
         ready: readyNow(),
-        service: 'bunbun-opencode-proxy',
+        service: 'opencode2api',
         runtime: typeof Bun !== 'undefined' ? `bun ${Bun.version}` : 'node',
         upstream: config.upstreamBase,
         warp: warpStatus(),
@@ -1506,7 +1506,7 @@ export function createHandler(config = loadConfig(), upstreamFetch = fetch, opti
 
     if (method === 'GET' && path === '/ready') {
       const ready = readyNow()
-      const body = { ok: ready, ready, service: 'bunbun-opencode-proxy', warp: warpStatus() }
+      const body = { ok: ready, ready, service: 'opencode2api', warp: warpStatus() }
       return jsonResponse(body, ready ? 200 : 503)
     }
 
@@ -1609,7 +1609,7 @@ if (import.meta.main) {
     foxyLabel = `foxy=on(routes=${staticCount})`
   }
   console.log(
-    `[bunbun] listening on http://${config.host}:${server.port} -> ${config.upstreamBase} (auth=${config.upstreamAuthLabel === 'public' ? 'public' : 'configured'}, ${warpLabel}, ${foxyLabel}, runtime=bun ${Bun.version})`,
+    `[opencode2api] listening on http://${config.host}:${server.port} -> ${config.upstreamBase} (auth=${config.upstreamAuthLabel === 'public' ? 'public' : 'configured'}, ${warpLabel}, ${foxyLabel}, runtime=bun ${Bun.version})`,
   )
   let shuttingDown = false
   const shutdown = (signal) => {

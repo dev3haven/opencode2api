@@ -59,7 +59,7 @@ function Find-Bun {
 
 if ($Stop) {
     Stop-Proxy
-    Write-Output 'bunbun proxy stopped'
+    Write-Output 'opencode2api proxy stopped'
     exit 0
 }
 
@@ -68,9 +68,9 @@ if ($Restart) {
 } elseif (Test-Healthy) {
     $proxyPid = Get-ProxyPid
     if ($proxyPid) {
-        Write-Output "bunbun proxy already running (pid $proxyPid)"
+        Write-Output "opencode2api proxy already running (pid $proxyPid)"
     } else {
-        Write-Output 'bunbun proxy already running'
+        Write-Output 'opencode2api proxy already running'
     }
     exit 0
 }
@@ -84,7 +84,7 @@ Set-Content -Path $pidFile -Value $process.Id -Encoding ascii
 for ($i = 0; $i -lt 30; $i++) {
     Start-Sleep -Milliseconds 300
     if (Test-Healthy) {
-        Write-Output "bunbun proxy started (pid $($process.Id)) at http://127.0.0.1:47821"
+        Write-Output "opencode2api proxy started (pid $($process.Id)) at http://127.0.0.1:47821"
         exit 0
     }
     if ($process.HasExited) {
@@ -92,7 +92,7 @@ for ($i = 0; $i -lt 30; $i++) {
     }
 }
 
-Write-Error 'bunbun proxy failed to become healthy'
+Write-Error 'opencode2api proxy failed to become healthy'
 if (Test-Path $errLog) {
     Get-Content -Path $errLog -Tail 20
 }
