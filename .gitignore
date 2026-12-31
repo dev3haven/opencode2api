@@ -22,3 +22,9 @@ proxy.pid
 .idea/
 .DS_Store
 Thumbs.db
+
+# Local OpenCode and agent configuration
+.opencode/
+.agents/
+.serena/
+AGENTS.md
