@@ -85,20 +85,24 @@ The compiled executable embeds the source and the harness asset. It looks for `c
 
 ## Run mode 3: Docker Compose
 
-Compose uses the published multi-platform image `ghcr.io/dev3haven/opencode2api:2.0.0`, which is built by the release workflow for tag `release/2.0.0`. It starts the proxy, persists its API key in a named volume, mounts `./data` at `/data`, and generates a ready OpenCode provider config under `./data/`. If you place a FoxyProxy export at `data/foxyproxy.json`, both services load its active HTTP proxy routes after a restart. A missing or empty file is ignored and the service still starts normally. The compose stack maps `host.docker.internal` to the host gateway, so proxy entries using that hostname work inside containers; on native Windows runs you can map it to loopback with `FOXYPROXY_HOST_ALIASES=host.docker.internal=127.0.0.1`.
+Compose uses the `dev3haven-opencode2api` project namespace and the published multi-platform image `ghcr.io/dev3haven/opencode2api:2.1.0`, which is built by the release workflow for tag `release/2.1.0`. The default stack starts both the direct and WARP proxies, persists each API key in a named volume, mounts `./data` at `/data`, and generates ready OpenCode provider configs under `./data/`. If you place a FoxyProxy export at `data/foxyproxy.json`, both services load its active HTTP proxy routes after a restart. A missing or empty file is ignored and the services still start normally. The compose stack maps `host.docker.internal` to the host gateway, so proxy entries using that hostname work inside containers; on native Windows runs you can map it to loopback with `FOXYPROXY_HOST_ALIASES=host.docker.internal=127.0.0.1`.
 
-Version `2.0.0` renames the project codename and changes the default environment variable prefix to `OPENCODE2API_`, provider ids to `opencode2api` and `opencode2api-warp`, and Compose resources to the `opencode2api` project. When upgrading from 1.x, recreate the Compose stack and regenerate provider configs.
+Version `2.1.0` sets the Compose project namespace to `dev3haven-opencode2api`, starts the direct and WARP services together by default, and publishes the matching `ghcr.io/dev3haven/opencode2api:2.1.0` image. Because the Compose namespace changes resource names, recreate the stack and regenerate provider configs when upgrading from `2.0.0`.
+
+Version `2.0.0` renamed the project codename and changed the default environment variable prefix to `OPENCODE2API_`, provider ids to `opencode2api` and `opencode2api-warp`, and Compose resources to the `opencode2api` project.
 
 ```powershell
-# Direct mode (WARP disabled), default profile
+# Start direct and WARP services
 docker compose up -d
 
-# WARP mode (optional profile)
-docker compose --profile warp up -d
+# Start only the direct service
+docker compose up -d opencode2api config-init-direct
+
+# Start only the WARP service
+docker compose up -d opencode2api-warp config-init-warp
 
 # Stop containers (named volumes are kept)
 docker compose down
-docker compose --profile warp down
 ```
 
 Direct mode endpoints:
@@ -256,16 +260,16 @@ Run tests and syntax/import checks:
 
 Verified results during implementation:
 
-- Offline tests: 73 passing tests, 0 failures across `proxy.test.js`, `warp.test.js`, and `foxyproxy.test.js`.
+- Offline tests: 74 passing tests, 0 failures across `proxy.test.js`, `warp.test.js`, `foxyproxy.test.js`, and `release.test.js`.
 - Port assignments verified: native default `47821`, Compose direct `47823`, Compose WARP `47822`, with loopback-only host bindings and Compose validation passing.
 - Live generic Chat Completions and Responses requests through direct mode returned `200` (streaming and non-streaming).
 - Authentic OpenCode V2 requests passed through unchanged for chat and responses models.
 - `muse-ember-1.1-free` routed to `/v1/responses` and returned the expected upstream region block `403 RegionError`.
 - Compiled Windows binary `dist/opencode2api.exe` served `/health`, `/v1/models` (10 free models), and a live chat request returning `200`.
 - `config.json`, environment overrides and WARP pool behavior are covered by tests.
-- Docker image `ghcr.io/dev3haven/opencode2api:2.0.0` is built by the release workflow; the direct and WARP Compose profiles are configured to become healthy and generate 10-model OpenCode configs.
-- Compose direct profile completed a real OpenCode run through generated `data/direct/opencode.json` with output `compose-direct-ok`.
-- Compose WARP profile created two WARP exits (`warp=on(pool=2)`), generated `data/warp/opencode.json`, and completed a real OpenCode run with output `compose-warp-ok` (exit success counters confirmed on `/ready`).
+- Docker image `ghcr.io/dev3haven/opencode2api:2.1.0` is built by the release workflow; the direct and WARP Compose services are configured to become healthy and generate 10-model OpenCode configs.
+- Compose direct service completed a real OpenCode run through generated `data/direct/opencode.json` with output `compose-direct-ok`.
+- Compose WARP service created two WARP exits (`warp=on(pool=2)`), generated `data/warp/opencode.json`, and completed a real OpenCode run with output `compose-warp-ok` (exit success counters confirmed on `/ready`).
 - Compose FoxyProxy test temporarily mounted a 33-route FoxyProxy export at `data/foxyproxy.json`; `/ready` reported `staticProxyCount=33`, `usableCount=33`, and a real OpenCode run through the generated direct config returned `compose-foxy-ok`. The temporary export was removed afterwards; the project starts normally with no FoxyProxy file.
 - Native host FoxyProxy run with `FOXYPROXY_HOST_ALIASES=host.docker.internal=127.0.0.1` also completed a live chat request with output `foxy-ok`.
 
@@ -284,12 +288,13 @@ The implementation is based on direct protocol checks and offline/live verificat
 - Workflow: `.github/workflows/ci.yml`.
 - Pushes to `main` and pull requests run unit tests, validate `compose.yaml`, and verify the multi-platform Docker build without publishing.
 - Pushing a tag matching `release/x.x.x` or `release/x.x.x.x` validates the tag, builds `linux/amd64` and `linux/arm64` images on native runners, and publishes a multi-platform manifest to `ghcr.io/dev3haven/opencode2api:<version>`.
-- The published image tag is exactly the version from the release tag, for example `release/2.0.0` produces `ghcr.io/dev3haven/opencode2api:2.0.0`. No floating `latest` tag is published.
+- The published image tag is exactly the version from the release tag, for example `release/2.1.0` produces `ghcr.io/dev3haven/opencode2api:2.1.0`. No floating `latest` tag is published.
+- The package version and Compose image tags are checked by tests and must match before a release.
 - Example release command:
 
 ```sh
-git tag release/2.0.0
-git push origin release/2.0.0
+git tag release/2.1.0
+git push origin release/2.1.0
 ```
 
 ## Notes on cleanup
