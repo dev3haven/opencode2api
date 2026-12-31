@@ -73,7 +73,7 @@ The compiled executable embeds the source and the harness asset. It looks for `c
 
 ## Run mode 3: Docker Compose
 
-Compose starts the proxy, persists its API key in a named volume, mounts `./data` at `/data`, and generates a ready OpenCode provider config under `./data/`. If you place a FoxyProxy export at `data/foxyproxy.json`, both services load its active HTTP proxy routes after a restart. A missing or empty file is ignored and the service still starts normally. The compose stack maps `host.docker.internal` to the host gateway, so proxy entries using that hostname work inside containers; on native Windows runs you can map it to loopback with `FOXYPROXY_HOST_ALIASES=host.docker.internal=127.0.0.1`.
+Compose uses the published multi-platform image `ghcr.io/dev3haven/opencode2api:1.0.0`, which is built by the release workflow for tag `release/1.0.0`. It starts the proxy, persists its API key in a named volume, mounts `./data` at `/data`, and generates a ready OpenCode provider config under `./data/`. If you place a FoxyProxy export at `data/foxyproxy.json`, both services load its active HTTP proxy routes after a restart. A missing or empty file is ignored and the service still starts normally. The compose stack maps `host.docker.internal` to the host gateway, so proxy entries using that hostname work inside containers; on native Windows runs you can map it to loopback with `FOXYPROXY_HOST_ALIASES=host.docker.internal=127.0.0.1`.
 
 ```powershell
 # Direct mode (WARP disabled), default profile
@@ -246,7 +246,7 @@ Verified results during implementation:
 - `muse-ember-1.1-free` routed to `/v1/responses` and returned the expected upstream region block `403 RegionError`.
 - Compiled Windows binary `dist/bunbun.exe` served `/health`, `/v1/models` (10 free models), and a live chat request returning `200`.
 - `config.json`, environment overrides and WARP pool behavior are covered by tests.
-- Docker image `bunbun:1.5.0` built successfully and both direct and WARP Compose profiles became healthy and generated 10-model OpenCode configs.
+- Docker image `ghcr.io/dev3haven/opencode2api:1.0.0` is built by the release workflow; both direct and WARP Compose profiles became healthy and generated 10-model OpenCode configs in local verification.
 - Compose direct profile completed a real OpenCode run through generated `data/direct/opencode.json` with output `compose-direct-ok`.
 - Compose WARP profile created two WARP exits (`warp=on(pool=2)`), generated `data/warp/opencode.json`, and completed a real OpenCode run with output `compose-warp-ok` (exit success counters confirmed on `/ready`).
 - Compose FoxyProxy test temporarily mounted a 33-route FoxyProxy export at `data/foxyproxy.json`; `/ready` reported `staticProxyCount=33`, `usableCount=33`, and a real OpenCode run through the generated direct config returned `compose-foxy-ok`. The temporary export was removed afterwards; the project starts normally with no FoxyProxy file.

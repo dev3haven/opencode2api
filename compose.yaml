@@ -1,8 +1,7 @@
 name: bunbun
 services:
   bunbun:
-    build: { context: ., target: runtime }
-    image: bunbun:1.5.0
+    image: ghcr.io/dev3haven/opencode2api:1.0.0
     restart: unless-stopped
     environment:
       HOST: 0.0.0.0
@@ -36,8 +35,7 @@ services:
     restart: "no"
   bunbun-warp:
     profiles: ["warp"]
-    build: { context: ., target: runtime }
-    image: bunbun:1.5.0
+    image: ghcr.io/dev3haven/opencode2api:1.0.0
     restart: unless-stopped
     environment:
       HOST: 0.0.0.0
