@@ -1,6 +1,6 @@
 {
   "name": "opencode2api",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "private": true,
   "type": "module",
   "description": "OpenCode free-tier proxy with optional Cloudflare WARP egress pool",

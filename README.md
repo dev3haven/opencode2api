@@ -88,7 +88,9 @@ Use `--out <path>` to choose a different output path for the current platform.
 
 ## Run mode 3: Docker Compose
 
-Compose uses the `dev3haven-opencode2api` project namespace and the published multi-platform image `ghcr.io/dev3haven/opencode2api:2.2.0`, which is built by the release workflow for tag `release/2.2.0`. The default stack starts both the direct and WARP proxies, persists each API key in a named volume, mounts `./data` at `/data`, and generates ready OpenCode provider configs under `./data/`. If you place a FoxyProxy export at `data/foxyproxy.json`, both services load its active HTTP proxy routes after a restart. A missing or empty file is ignored and the services still start normally. The compose stack maps `host.docker.internal` to the host gateway, so proxy entries using that hostname work inside containers; when running natively on the host, map it to loopback with `foxyproxy.hostAliases` in `config.json` or `FOXYPROXY_HOST_ALIASES=host.docker.internal=127.0.0.1`.
+Compose uses the `dev3haven-opencode2api` project namespace and the published multi-platform image `ghcr.io/dev3haven/opencode2api:2.3.0`, which is built by the release workflow for tag `release/2.3.0`. The default stack starts both the direct and WARP proxies, persists each API key in a named volume, mounts `./data` at `/data`, and generates ready OpenCode provider configs under `./data/`. If you place a FoxyProxy export at `data/foxyproxy.json`, both services load its active HTTP proxy routes after a restart. A missing or empty file is ignored and the services still start normally. The compose stack maps `host.docker.internal` to the host gateway, so proxy entries using that hostname work inside containers; when running natively on the host, map it to loopback with `foxyproxy.hostAliases` in `config.json` or `FOXYPROXY_HOST_ALIASES=host.docker.internal=127.0.0.1`.
+
+Version `2.3.0` adds the manual `reset` profile service backed by the pinned `docker:29.10.2-cli-alpine3.25` CLI image, declares the explicit `opencode2api-network` bridge network for stack services, and publishes the matching `ghcr.io/dev3haven/opencode2api:2.3.0` image.
 
 Version `2.2.0` hardens OpenCode V2 request shaping (full harness injection on non-prefix markers, chat `stream_options.include_usage`, canonical `Accept: */*`, fresh per-request identities on retries), adds bounded log rotation and the cross-platform `scripts/proxy.mjs` background helper, and publishes the matching `ghcr.io/dev3haven/opencode2api:2.2.0` image.
 
@@ -108,7 +110,12 @@ docker compose up -d opencode2api-warp config-init-warp
 
 # Stop containers (named volumes are kept)
 docker compose down
+
+# Delete all project containers, images, volumes, and networks (destructive)
+docker compose --profile reset run --rm reset
 ```
+
+The `reset` service is manual-only and never starts with the stack. It removes only resources labeled with the `dev3haven-opencode2api` Compose project, including both named state volumes, and exits with a non-zero status if any project resource remains.
 
 Direct mode endpoints:
 
@@ -281,7 +288,7 @@ Verified results during implementation:
 - `muse-ember-1.1-free` routed to `/v1/responses` and returned the expected upstream region block `403 RegionError`.
 - Compiled binaries are generated locally with `scripts/build-binary.mjs`; `bin/`, `dist/`, and runtime logs are ignored build/runtime artifacts.
 - `config.json`, environment overrides and WARP pool behavior are covered by tests.
-- Docker image `ghcr.io/dev3haven/opencode2api:2.2.0` is built by the release workflow; the direct and WARP Compose services are configured to become healthy and generate 10-model OpenCode configs.
+- Docker image `ghcr.io/dev3haven/opencode2api:2.3.0` is built by the release workflow; the direct and WARP Compose services are configured to become healthy and generate 10-model OpenCode configs.
 - Compose direct service completed a real OpenCode run through generated `data/direct/opencode.json` with output `compose-direct-ok`.
 - Compose WARP service created two WARP exits (`warp=on(pool=2)`), generated `data/warp/opencode.json`, and completed a real OpenCode run with output `compose-warp-ok` (exit success counters confirmed on `/ready`).
 - Compose FoxyProxy test temporarily mounted a 33-route FoxyProxy export at `data/foxyproxy.json`; `/ready` reported `staticProxyCount=33`, `usableCount=33`, and a real OpenCode run through the generated direct config returned `compose-foxy-ok`. The temporary export was removed afterwards; the project starts normally with no FoxyProxy file.
@@ -303,13 +310,13 @@ The implementation is based on direct protocol checks and offline/live verificat
 - Workflow: `.github/workflows/ci.yml`.
 - Pushes to `main` and pull requests run unit tests, validate `compose.yaml`, and verify the multi-platform Docker build without publishing.
 - Pushing a tag matching `release/x.x.x` or `release/x.x.x.x` validates the tag, builds `linux/amd64` and `linux/arm64` images on native runners, and publishes a multi-platform manifest to `ghcr.io/dev3haven/opencode2api:<version>`.
-- The published image tag is exactly the version from the release tag, for example `release/2.2.0` produces `ghcr.io/dev3haven/opencode2api:2.2.0`. No floating `latest` tag is published.
+- The published image tag is exactly the version from the release tag, for example `release/2.3.0` produces `ghcr.io/dev3haven/opencode2api:2.3.0`. No floating `latest` tag is published.
 - The package version and Compose image tags are checked by tests and must match before a release.
 - Example release command:
 
 ```sh
-git tag release/2.2.0
-git push origin release/2.2.0
+git tag release/2.3.0
+git push origin release/2.3.0
 ```
 
 ## Notes on cleanup

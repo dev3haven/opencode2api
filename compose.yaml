@@ -1,7 +1,7 @@
 name: dev3haven-opencode2api
 services:
   opencode2api:
-    image: ghcr.io/dev3haven/opencode2api:2.2.0
+    image: ghcr.io/dev3haven/opencode2api:2.3.0
     restart: unless-stopped
     environment:
       HOST: 0.0.0.0
@@ -27,6 +27,8 @@ services:
       timeout: 5s
       retries: 5
       start_period: 10s
+    networks:
+      - opencode2api-network
   config-init-direct:
     image: oven/bun:1.5.0-alpine
     depends_on:
@@ -38,8 +40,10 @@ services:
     entrypoint: ["bun", "/opt/generate-opencode-config.mjs"]
     command: ["--url", "http://opencode2api:47821", "--out", "/out/opencode.json", "--provider", "opencode2api", "--key-source", "/state/api-key", "--key-file", "/out/opencode2api.key", "--provider-base-url", "http://127.0.0.1:47823/v1", "--provider-name", "opencode2api (Docker direct)"]
     restart: "no"
+    networks:
+      - opencode2api-network
   opencode2api-warp:
-    image: ghcr.io/dev3haven/opencode2api:2.2.0
+    image: ghcr.io/dev3haven/opencode2api:2.3.0
     restart: unless-stopped
     environment:
       HOST: 0.0.0.0
@@ -68,6 +72,8 @@ services:
       timeout: 5s
       retries: 12
       start_period: 30s
+    networks:
+      - opencode2api-network
   config-init-warp:
     image: oven/bun:1.5.0-alpine
     depends_on:
@@ -79,6 +85,114 @@ services:
     entrypoint: ["bun", "/opt/generate-opencode-config.mjs"]
     command: ["--url", "http://opencode2api-warp:47821", "--out", "/out/opencode.json", "--provider", "opencode2api-warp", "--key-source", "/state/api-key", "--key-file", "/out/opencode2api-warp.key", "--provider-base-url", "http://127.0.0.1:47822/v1", "--provider-name", "opencode2api (Docker WARP)"]
     restart: "no"
+    networks:
+      - opencode2api-network
+  reset:
+    image: docker:29.10.2-cli-alpine3.25
+    restart: "no"
+    profiles:
+      - reset
+    network_mode: none
+    read_only: true
+    tmpfs:
+      - /tmp
+    environment:
+      DOCKER_CONFIG: /tmp
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    entrypoint: ["/bin/sh", "-eu", "-c"]
+    command:
+      - |
+        SELF="$$(hostname)"
+        docker info >/dev/null
+        PROJECT="$$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}}' "$$SELF" 2>/dev/null || true)"
+        if [ -z "$$PROJECT" ]; then
+          echo "reset: unable to determine Compose project" >&2
+          exit 1
+        fi
+        SELF_ID="$$(docker inspect --format '{{.Id}}' "$$SELF" 2>/dev/null || true)"
+        if [ -z "$$SELF_ID" ]; then
+          SELF_ID="$$SELF"
+        fi
+        is_self() {
+          if [ "$$1" = "$$SELF" ] || [ "$$1" = "$$SELF_ID" ]; then
+            return 0
+          fi
+          case "$$SELF_ID" in
+            "$$1"*) return 0 ;;
+          esac
+          case "$$1" in
+            "$$SELF"*) return 0 ;;
+          esac
+          return 1
+        }
+        FAILED=0
+        for id in $$(docker ps -aq --no-trunc --filter "label=com.docker.compose.project=$$PROJECT"); do
+          [ -n "$$id" ] || continue
+          if is_self "$$id"; then
+            continue
+          fi
+          if ! docker rm -f -v "$$id" >/dev/null; then
+            echo "reset: failed to remove container $$id" >&2
+            FAILED=1
+          fi
+        done
+        for image in $$(docker images -aq --filter "label=com.docker.compose.project=$$PROJECT" | sort -u); do
+          [ -n "$$image" ] || continue
+          if ! docker image rm "$$image" >/dev/null; then
+            echo "reset: failed to remove image $$image" >&2
+            FAILED=1
+          fi
+        done
+        for volume in $$(docker volume ls -q --filter "label=com.docker.compose.project=$$PROJECT"); do
+          [ -n "$$volume" ] || continue
+          if ! docker volume rm "$$volume" >/dev/null; then
+            echo "reset: failed to remove volume $$volume" >&2
+            FAILED=1
+          fi
+        done
+        for network in $$(docker network ls -q --filter "label=com.docker.compose.project=$$PROJECT"); do
+          [ -n "$$network" ] || continue
+          if ! docker network rm "$$network" >/dev/null; then
+            echo "reset: failed to remove network $$network" >&2
+            FAILED=1
+          fi
+        done
+        for id in $$(docker ps -aq --no-trunc --filter "label=com.docker.compose.project=$$PROJECT"); do
+          [ -n "$$id" ] || continue
+          if is_self "$$id"; then
+            continue
+          fi
+          echo "reset: leftover container $$id" >&2
+          FAILED=1
+        done
+        for image in $$(docker images -aq --filter "label=com.docker.compose.project=$$PROJECT" | sort -u); do
+          [ -n "$$image" ] || continue
+          echo "reset: leftover image $$image" >&2
+          FAILED=1
+        done
+        for volume in $$(docker volume ls -q --filter "label=com.docker.compose.project=$$PROJECT"); do
+          [ -n "$$volume" ] || continue
+          echo "reset: leftover volume $$volume" >&2
+          FAILED=1
+        done
+        for network in $$(docker network ls -q --filter "label=com.docker.compose.project=$$PROJECT"); do
+          [ -n "$$network" ] || continue
+          echo "reset: leftover network $$network" >&2
+          FAILED=1
+        done
+        if [ "$$FAILED" -ne 0 ]; then
+          echo "reset: cleanup incomplete for project $$PROJECT" >&2
+          exit 1
+        fi
+        echo "reset: cleaned project $$PROJECT resources"
+    deploy:
+      resources:
+        limits:
+          memory: 128M
 volumes:
   opencode2api_state:
   opencode2api_warp_state:
+networks:
+  opencode2api-network:
+    driver: bridge
