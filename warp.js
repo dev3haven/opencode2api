@@ -426,6 +426,12 @@ export class WarpPool {
     return this.exits.filter((exit) => !exit.staticProxy && !exit.retired).length
   }
 
+  routeCapacity() {
+    const staticCount = this.exits.filter((exit) => exit.staticProxy && !exit.retired).length
+    const warpCount = Math.max(this.warpExitCount(), this.warpEnabled ? this.size : 0)
+    return staticCount + warpCount
+  }
+
   start() {
     if (this.started && !this.stopped) return
     this.started = true

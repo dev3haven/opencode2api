@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1
+# syntax=docker/dockerfile:1.29.0
 FROM oven/bun:1.5.0-alpine AS build
 WORKDIR /app
 COPY package.json bun.js warp.js foxyproxy.js config.json ./

@@ -8,8 +8,8 @@ The project was built from direct protocol checks against the OpenCode V2 provid
 
 - OpenAI-compatible endpoints: `/v1/models`, `/v1/models/:id`, `/v1/chat/completions`, `/v1/responses`.
 - Streaming SSE and non-streaming JSON aggregation.
-- OpenCode V2 request shaping for all requests, including authentic OpenCode clients: injects the captured OpenCode 2.6.7 harness prompt when absent, always sends `stream: true` with chat `stream_options.include_usage`, normalizes upstream `Accept` to `*/*`, appends the official 12-tool manifest, wire-renames client tools with the `mcp__` prefix and restores their names in replies.
-- Per-request canonical session and project identities with fresh identities on shape `403`/quota `429` retries; incoming client quota identifiers are ignored.
+- OpenCode V2 request shaping for all requests, including authentic OpenCode clients: injects the captured OpenCode 2.7.0 harness prompt when absent, always sends `stream: true` with chat `stream_options.include_usage`, normalizes upstream `Accept` to `*/*`, appends the official 11-tool manifest, wire-renames client tools with the `mcp__` prefix and restores their names in replies.
+- Per-request canonical session, project and trace identities rotated together on every retry, including shape `403`, quota `429`, `5xx`, timeout/network failures and session-backoff recovery; incoming client quota and trace identifiers are ignored.
 - Dynamic free-model discovery from the upstream `/models` metadata, with a pinned fallback list.
 - Title requests are answered locally to avoid wasting upstream quota.
 - Error handling for shape `403`, quota `429`, IP abuse, region blocks and upstream failures.
@@ -20,7 +20,7 @@ The project was built from direct protocol checks against the OpenCode V2 provid
 
 ## Requirements
 
-- Bun `1.5.0` or newer: `https://bun.sh`.
+- Bun `1.5.0`: `https://bun.sh`.
 - Optional WARP mode: the `wireproxy` binary version `1.1.3` (installed by the script or Docker image).
 - Optional Docker mode: Docker with Compose v2.
 
@@ -88,15 +88,9 @@ Use `--out <path>` to choose a different output path for the current platform.
 
 ## Run mode 3: Docker Compose
 
-Compose uses the `dev3haven-opencode2api` project namespace and the published multi-platform image `ghcr.io/dev3haven/opencode2api:2.3.0`, which is built by the release workflow for tag `release/2.3.0`. The default stack starts both the direct and WARP proxies, persists each API key in a named volume, mounts `./data` at `/data`, and generates ready OpenCode provider configs under `./data/`. If you place a FoxyProxy export at `data/foxyproxy.json`, both services load its active HTTP proxy routes after a restart. A missing or empty file is ignored and the services still start normally. The compose stack maps `host.docker.internal` to the host gateway, so proxy entries using that hostname work inside containers; when running natively on the host, map it to loopback with `foxyproxy.hostAliases` in `config.json` or `FOXYPROXY_HOST_ALIASES=host.docker.internal=127.0.0.1`.
+Compose uses the `dev3haven-opencode2api` project namespace and the published multi-platform image `ghcr.io/dev3haven/opencode2api:2.4.0`, which is built by the release workflow for tag `release/2.4.0`. The default stack starts both the direct and WARP proxies, persists each API key in a named volume, mounts `./data` at `/data`, and generates ready OpenCode provider configs under `./data/`. If you place a FoxyProxy export at `data/foxyproxy.json`, both services load its active HTTP proxy routes after a restart. A missing or empty file is ignored and the services still start normally. The compose stack maps `host.docker.internal` to the host gateway, so proxy entries using that hostname work inside containers; when running natively on the host, map it to loopback with `foxyproxy.hostAliases` in `config.json` or `FOXYPROXY_HOST_ALIASES=host.docker.internal=127.0.0.1`.
 
-Version `2.3.0` adds the manual `reset` profile service backed by the pinned `docker:29.10.2-cli-alpine3.25` CLI image, declares the explicit `opencode2api-network` bridge network for stack services, and publishes the matching `ghcr.io/dev3haven/opencode2api:2.3.0` image.
-
-Version `2.2.0` hardens OpenCode V2 request shaping (full harness injection on non-prefix markers, chat `stream_options.include_usage`, canonical `Accept: */*`, fresh per-request identities on retries), adds bounded log rotation and the cross-platform `scripts/proxy.mjs` background helper, and publishes the matching `ghcr.io/dev3haven/opencode2api:2.2.0` image.
-
-Version `2.1.0` sets the Compose project namespace to `dev3haven-opencode2api`, starts the direct and WARP services together by default, and publishes the matching `ghcr.io/dev3haven/opencode2api:2.1.0` image. Because the Compose namespace changes resource names, recreate the stack and regenerate provider configs when upgrading from `2.0.0`.
-
-Version `2.0.0` renamed the project codename and changed the default environment variable prefix to `OPENCODE2API_`, provider ids to `opencode2api` and `opencode2api-warp`, and Compose resources to the `opencode2api` project.
+See [CHANGELOG.md](CHANGELOG.md) for the release history and upgrade notes.
 
 ```sh
 # Start direct and WARP services
@@ -161,14 +155,14 @@ See `config.json` for the full default configuration. Key options:
 | `upstreamAuth` | `public` | Upstream bearer token. |
 | `clientApiKey` | empty | Optional bearer/x-api-key required from clients. |
 | `clientApiKeyFile` | empty | File containing the client API key. |
-| `clientVersion` | `2.6.7` | OpenCode version used in generated UA. |
+| `clientVersion` | `2.7.0` | OpenCode version used in generated UA. |
 | `sessionMode` | `per-request` | `per-request` or `sticky` upstream session IDs. |
 | `sessionRotateSeconds` | `1800` | Sticky session rotation interval. |
 | `modelsTtlSeconds` | `600` | Model catalog cache TTL. |
 | `timeoutMs` | `120000` | Upstream timeout. |
 | `minIntervalMs` | `350` | Minimum spacing between upstream requests. |
-| `maxAttempts` | `2` | Upstream attempts including the first. |
-| `retryOn429` | `true` | Retry a free-tier 429 once with a fresh identity/exit. |
+| `maxAttempts` | `0` | Upstream attempts including the first. `0` selects an automatic budget covering all active FoxyProxy routes and WARP pool size with at least two attempts; a positive value sets an explicit limit. |
+| `retryOn429` | `true` | Retry free-tier `429` responses across remaining rotation routes with a fresh identity and exit. |
 | `warp.enabled` | `false` | Enables Cloudflare WARP mode. |
 | `foxyproxy.enabled` | `true` | Enables loading FoxyProxy export files when present. |
 | `foxyproxy.paths` | `["data/foxyproxy.json"]` | Relative or absolute FoxyProxy JSON paths. |
@@ -180,7 +174,7 @@ See `config.json` for the full default configuration. Key options:
 
 `foxyproxy.js` reads standard FoxyProxy export JSON (`data` array, array root, or `proxies` array). It accepts active `http`/`https` proxy entries, skips inactive or unsupported entries, supports optional username/password authentication, and deduplicates routes by proxy URL. Missing files, empty files, and malformed files never prevent the proxy from starting: missing or empty files produce zero routes, and malformed JSON is reported in diagnostics.
 
-When routes are available they join the same rotation pool as WARP exits and reuse the same session affinity and 429 cooldown logic. Static HTTP routes are not child processes: repeated transport failures or IP abuse cool them down instead of deleting them, and quota `429` handling follows the conservative policy (single `429` penalizes only that session; cooldown starts after multiple distinct sessions with no recent success). The pool reports `staticProxyCount`, `httpProxyCount`, `warpEnabled`, and sanitized `foxyproxy` file summaries in `/ready` and `/health`; proxy credentials are never included in logs or status output.
+When routes are available they join the same rotation pool as WARP exits and reuse the same session affinity and 429 cooldown logic. With the default `maxAttempts: 0`, retryable quota, `5xx`, timeout and network failures rotate through every active route; each retry gets a fresh session, project, `b3` and `traceparent`, and when every route has been excluded the proxied request can reuse the route set with another fresh identity while attempts remain. Static HTTP routes are not child processes: repeated transport failures or IP abuse cool them down instead of deleting them, and quota `429` handling follows the conservative policy (single `429` penalizes only that session; cooldown starts after multiple distinct sessions with no recent success). The pool reports `staticProxyCount`, `httpProxyCount`, `warpEnabled`, and sanitized `foxyproxy` file summaries in `/ready` and `/health`; proxy credentials are never included in logs or status output.
 
 Environment variables: `FOXYPROXY_ENABLED`, `FOXYPROXY_PATHS`, `FOXYPROXY_LOG`, and `FOXYPROXY_HOST_ALIASES` (for example `host.docker.internal=127.0.0.1,other.host=10.0.0.5`).
 
@@ -236,11 +230,12 @@ WARP mode registers temporary Cloudflare WARP devices with the public Cloudflare
 
 Pool behavior incorporates conservative quota and session-affinity safeguards:
 
-- Per-request identity: every request, including authentic OpenCode clients, receives a fresh canonical session id and project id before upstream shaping; retries after a shape 403 or quota 429 receive another fresh identity. Incoming client quota ids are not forwarded, so one exhausted OpenCode tab never poisons another tab or the next request.
+- Per-request identity: every request, including authentic OpenCode clients, receives a fresh canonical session id, project id and trace identifiers before upstream shaping; retries after a shape 403, quota 429, 5xx, timeout/network failure or session-scoped selection backoff receive another fresh identity with all session headers updated together. Incoming client quota and trace ids are not forwarded, so one exhausted OpenCode tab never poisons another tab or the next request.
 - Session affinity: the starting exit is chosen from a stable hash of the current upstream session id; if it is penalized, the pool scans forward.
 - A single quota `429` does not retire an exit: it penalizes only the session on that exit, keeping the exit available to other sessions.
-- Session breaker: two different exits returning `429` to the same session within the breaker window pauses retries for that session.
+- Session breaker: two different exits returning `429` to the same session within the breaker window pauses retries for that session; the handler rotates to a fresh identity instead of returning immediately when retry budget remains.
 - Exit quota retirement: an exit is cooled down/retired only after multiple distinct sessions hit `429` within the quota window and it has no recent success; `Retry-After` is honored.
+- Automatic attempt budget: `maxAttempts: 0` sizes retries to the active rotation route count (at least two), so all configured FoxyProxy routes and WARP exits can be tried before the last upstream error is returned; when all routes are excluded the handler clears exclusions and retries with a fresh identity while attempts remain.
 - IP abuse is terminal for the exit for 15 minutes and retires it.
 - Duplicate egress prefixes trigger exponential registration backoff.
 - Cloudflare registration rate limits honor `Retry-After` and are capped at 5 minutes.
@@ -259,7 +254,7 @@ Known external limitations verified during live testing:
 - `bun.js`: zero-dependency Bun proxy, identity generation, request shaping, SSE/JSON translation, error classes, model cache, diagnostics, main server.
 - `warp.js`: WARP device registration, wireproxy config generation, rotation pool, session affinity and cooldown/retry policy.
 - `foxyproxy.js`: FoxyProxy JSON parser, path resolver, hostname aliases and route loader.
-- `assets/opencode-harness.json`: captured OpenCode 2.6.7 harness prompt, official tool manifest, and fallback free-model metadata.
+- `assets/opencode-harness.json`: captured OpenCode 2.7.0 harness prompt, official tool manifest, and fallback free-model metadata.
 - `config.json`: default configuration.
 - `proxy.test.js`, `warp.test.js`, `foxyproxy.test.js`, `proxy-script.test.js`, `release.test.js`: offline unit/integration and release consistency tests.
 - `scripts/proxy.mjs`: cross-platform background start/stop/restart/status helper with PID handling, health checks, graceful shutdown, stale/zombie detection and bounded log tailing.
@@ -279,7 +274,7 @@ bun test
 
 Verified results during implementation:
 
-- Offline tests: 92 passing tests, 0 failures across `proxy.test.js`, `warp.test.js`, `foxyproxy.test.js`, `proxy-script.test.js`, and `release.test.js` on Bun 1.5.0.
+- Offline tests: 97 passing tests, 0 failures across `proxy.test.js`, `warp.test.js`, `foxyproxy.test.js`, `proxy-script.test.js`, and `release.test.js` on Bun 1.5.0.
 - Background helper lifecycle verified inside Docker on Linux: `start` waited for `/health`, `status` exited 0 while healthy, `stop` terminated the process and removed the PID file, and a stale/zombie PID was detected and cleaned up safely.
 - Port assignments verified: native default `47821`, Compose direct `47823`, Compose WARP `47822`, with loopback-only host bindings and Compose validation passing.
 - Live Docker verification with the image built from the current working tree: shaped OpenCode-like Chat Completions and Responses requests with client tools returned `200` through WARP; identical repeated requests in the same OpenCode tab returned `200` with distinct canonical session IDs; a WARP `429` retried with a fresh identity on another exit and returned `200`; an unspent direct model bucket returned `200`.
@@ -288,20 +283,21 @@ Verified results during implementation:
 - `muse-ember-1.1-free` routed to `/v1/responses` and returned the expected upstream region block `403 RegionError`.
 - Compiled binaries are generated locally with `scripts/build-binary.mjs`; `bin/`, `dist/`, and runtime logs are ignored build/runtime artifacts.
 - `config.json`, environment overrides and WARP pool behavior are covered by tests.
-- Docker image `ghcr.io/dev3haven/opencode2api:2.3.0` is built by the release workflow; the direct and WARP Compose services are configured to become healthy and generate 10-model OpenCode configs.
+- Docker image `ghcr.io/dev3haven/opencode2api:2.4.0` is built by the release workflow; the direct and WARP Compose services are configured to become healthy and generate 10-model OpenCode configs.
 - Compose direct service completed a real OpenCode run through generated `data/direct/opencode.json` with output `compose-direct-ok`.
 - Compose WARP service created two WARP exits (`warp=on(pool=2)`), generated `data/warp/opencode.json`, and completed a real OpenCode run with output `compose-warp-ok` (exit success counters confirmed on `/ready`).
 - Compose FoxyProxy test temporarily mounted a 33-route FoxyProxy export at `data/foxyproxy.json`; `/ready` reported `staticProxyCount=33`, `usableCount=33`, and a real OpenCode run through the generated direct config returned `compose-foxy-ok`. The temporary export was removed afterwards; the project starts normally with no FoxyProxy file.
 - Native host FoxyProxy run with the `FOXYPROXY_HOST_ALIASES` host mapping configured also completed a live chat request with output `foxy-ok`.
+- Isolated Docker verification with the 33-route FoxyProxy export mounted inside a separate test container: `/health` reported 33 active static routes, four real Chat Completions requests returned `200` through four distinct proxies with distinct canonical session and project identities, and the offline rotation test confirmed that repeated `429` responses traverse all 33 routes while rotating session, project, `b3` and `traceparent` on every attempt and preserve the final upstream error and `Retry-After`.
 
 ## Protocol notes
 
 The implementation is based on direct protocol checks and offline/live verification:
 
 - OpenCode V2 provider configuration uses `providers`, `package`, `settings`, `models`, `capabilities`, and `limit`; V1 `provider`/`options` fields are not used.
-- V2 `/inference` requires OpenCode-shaped streaming requests, the harness system prompt and the official tool manifest. The proxy shapes all requests, including those already sent by an OpenCode client: system prompts already starting with a known harness marker are not duplicated, client tools are wire-renamed to opaque `mcp__<12 hex>` names with restored reply names, the official 12-tool manifest is appended, chat requests always include `stream_options.include_usage: true` with `stream: true`, upstream `Accept` is normalized to `*/*`, and Responses payloads place the prompt in a developer message at `input[0]`.
+- V2 `/inference` requires OpenCode-shaped streaming requests, the harness system prompt and the official tool manifest. The proxy shapes all requests, including those already sent by an OpenCode client: system prompts already starting with a known harness marker are not duplicated, client tools are wire-renamed to opaque `mcp__<12 hex>` names with restored reply names, the official 11-tool manifest is appended, chat requests always include `stream_options.include_usage: true` with `stream: true`, upstream `Accept` is normalized to `*/*`, and Responses payloads place the prompt in a developer message at `input[0]`.
 - `x-opencode-request` is a V1 header and is not sent; project id is 40 hex; canonical session ids use descending identifier layout with low 12 bits `0xfff - counter` (valid counters are 1 to 63). Upstream user agent is normalized to `opencode/latest/<version>/cli` with `x-opencode-client: cli`.
-- Direct requests work with the current OpenCode 2.6.7 harness body and per-request identity; once an egress IP/model bucket is spent, direct retries can still return `429` until the bucket resets or traffic rotates to a fresh egress. IP/egress quota, region restrictions, and upstream IP abuse blocks remain upstream-side limits.
+- Direct requests work with the current OpenCode 2.7.0 harness body and per-request identity; once an egress IP/model bucket is spent, direct retries can still return `429` until the bucket resets or traffic rotates to a fresh egress. IP/egress quota, region restrictions, and upstream IP abuse blocks remain upstream-side limits.
 - The WARP pool uses the public Cloudflare WARP client API and a pinned checksum-verified `wireproxy` release (`v1.1.3`).
 
 ## Repository and CI/CD
@@ -310,13 +306,13 @@ The implementation is based on direct protocol checks and offline/live verificat
 - Workflow: `.github/workflows/ci.yml`.
 - Pushes to `main` and pull requests run unit tests, validate `compose.yaml`, and verify the multi-platform Docker build without publishing.
 - Pushing a tag matching `release/x.x.x` or `release/x.x.x.x` validates the tag, builds `linux/amd64` and `linux/arm64` images on native runners, and publishes a multi-platform manifest to `ghcr.io/dev3haven/opencode2api:<version>`.
-- The published image tag is exactly the version from the release tag, for example `release/2.3.0` produces `ghcr.io/dev3haven/opencode2api:2.3.0`. No floating `latest` tag is published.
+- The published image tag is exactly the version from the release tag, for example `release/2.4.0` produces `ghcr.io/dev3haven/opencode2api:2.4.0`. No floating `latest` tag is published.
 - The package version and Compose image tags are checked by tests and must match before a release.
 - Example release command:
 
 ```sh
-git tag release/2.3.0
-git push origin release/2.3.0
+git tag release/2.4.0
+git push origin release/2.4.0
 ```
 
 ## Notes on cleanup

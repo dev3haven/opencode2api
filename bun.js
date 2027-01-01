@@ -11,10 +11,7 @@ const PROJECT_RE = /^[0-9a-f]{40}$/i
 const BASE62 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
-const HARNESS_MARKERS = [
-  'You are an AI agent running in OpenCode',
-  'You are opencode, an interactive CLI tool',
-]
+const HARNESS_MARKERS = ['You are an AI agent running in OpenCode']
 const TITLE_MARKERS = [
   'you name conversations so the user can find them later in a list of past sessions',
   'you generate a descriptive title for this conversation',
@@ -241,7 +238,7 @@ export function loadConfig(env = process.env, options = {}) {
   const file = configPath ? readConfigFile(configPath) : {}
   const fileEnv = file.env && typeof file.env === 'object' && !Array.isArray(file.env) ? file.env : {}
   const envValue = (name) => readEnvValue(env, name)
-  const upstreamAuth = envValue('OPENCODE_API_KEY') ?? envValue('UPSTREAM_AUTH') ?? file.upstreamAuth ?? 'public'
+  const upstreamAuth = file.upstreamAuth ?? 'public'
   let clientApiKey = env.API_KEY !== undefined ? env.API_KEY : (typeof file.clientApiKey === 'string' ? file.clientApiKey : '')
   const keyFile = envValue('API_KEY_FILE') ?? (env.API_KEY === undefined ? (file.clientApiKeyFile || '') : '')
   if (keyFile && env.API_KEY === undefined) {
@@ -251,18 +248,14 @@ export function loadConfig(env = process.env, options = {}) {
       throw new Error(`Failed to read API key file ${keyFile}: ${error?.message || 'read error'}`)
     }
   }
-  const sessionModeRaw = envValue('ZEN_SESSION_MODE') ?? file.sessionMode ?? 'per-request'
-  const retryOn429 = env.ZEN_RETRY_429 !== undefined
-    ? env.ZEN_RETRY_429 !== '0'
-    : (file.retryOn429 !== undefined ? parseBoolean(file.retryOn429, true) : true)
+  const sessionModeRaw = file.sessionMode ?? 'per-request'
+  const retryOn429 = file.retryOn429 !== undefined ? parseBoolean(file.retryOn429, true) : true
   const debug = envValue('PROXY_DEBUG') !== undefined
     ? envValue('PROXY_DEBUG') === '1'
-    : (envValue('DEBUG_REQUESTS') !== undefined ? envValue('DEBUG_REQUESTS') === '1' : parseBoolean(file.debug, false))
+    : parseBoolean(file.debug, false)
   const host = envValue('HOST') ?? file.host ?? '127.0.0.1'
   const port = parseInteger(envValue('PORT'), parseInteger(file.port, 47821, 1), 1)
-  const upstreamBase = String(
-    envValue('OPENCODE_BASE') ?? envValue('UPSTREAM_BASE') ?? file.upstreamBase ?? 'https://opencode.ai/inference/openai/v1',
-  ).replace(/\/+$/, '')
+  const upstreamBase = String(file.upstreamBase ?? 'https://opencode.ai/inference/openai/v1').replace(/\/+$/, '')
   return {
     configPath: configPath || null,
     host,
@@ -272,13 +265,13 @@ export function loadConfig(env = process.env, options = {}) {
     upstreamAuthLabel: /^Bearer\s+/i.test(upstreamAuth) ? upstreamAuth.replace(/^Bearer\s+/i, '') : upstreamAuth,
     clientApiKey,
     uaOverride: envValue('OPENCODE_UA') ?? file.uaOverride ?? '',
-    clientVersion: envValue('OPENCODE_CLIENT_VERSION') ?? file.clientVersion ?? '2.6.7',
+    clientVersion: envValue('OPENCODE_CLIENT_VERSION') ?? file.clientVersion ?? '2.7.0',
     sessionMode: sessionModeRaw === 'sticky' ? 'sticky' : 'per-request',
-    sessionRotateMs: parseInteger(envValue('ZEN_SESSION_ROTATE_SECONDS'), parseInteger(file.sessionRotateSeconds, 1800, 1), 1) * 1000,
-    modelsTtlMs: parseInteger(envValue('ZEN_MODELS_TTL_SECONDS'), parseInteger(file.modelsTtlSeconds, 600, 1), 1) * 1000,
+    sessionRotateMs: parseInteger(file.sessionRotateSeconds, 1800, 1) * 1000,
+    modelsTtlMs: parseInteger(file.modelsTtlSeconds, 600, 1) * 1000,
     timeoutMs: parseInteger(envValue('UPSTREAM_TIMEOUT_MS'), parseInteger(file.timeoutMs, 120000, 1), 1),
-    minIntervalMs: parseInteger(envValue('ZEN_MIN_INTERVAL_MS'), parseInteger(file.minIntervalMs, 350, 0), 0),
-    maxAttempts: parseInteger(envValue('RETRY_MAX_ATTEMPTS'), parseInteger(file.maxAttempts, 2, 1), 1),
+    minIntervalMs: parseInteger(file.minIntervalMs, 350, 0),
+    maxAttempts: parseInteger(envValue('RETRY_MAX_ATTEMPTS'), parseInteger(file.maxAttempts, 0, 0), 0),
     retryOn429,
     envCwd: envValue('OPENCODE_ENV_CWD') ?? fileEnv.cwd ?? '/root',
     envPlatform: envValue('OPENCODE_ENV_PLATFORM') ?? fileEnv.platform ?? 'linux',
@@ -334,17 +327,6 @@ function generateTraceHeaders() {
   }
 }
 
-function incomingTraceHeaders(headers) {
-  const traceparent = headers.get('traceparent') || ''
-  const b3 = headers.get('b3') || ''
-  const tpMatch = /^00-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}$/i.exec(traceparent)
-  const b3Match = /^([0-9a-f]{32})-([0-9a-f]{16})-[01](?:-[0-9a-f]{16})?$/i.exec(b3)
-  if (tpMatch && b3Match && tpMatch[1].toLowerCase() === b3Match[1].toLowerCase()) {
-    return { b3, traceparent }
-  }
-  return null
-}
-
 class IdentityManager {
   constructor(config) {
     this.config = config
@@ -368,7 +350,7 @@ class IdentityManager {
     return `ses_${inverted.toString(16).padStart(12, '0')}${randomBase62(14)}`
   }
 
-  resolve(headers, { fresh = false } = {}) {
+  resolve(_headers, { fresh = false } = {}) {
     let root = ''
     let child = ''
     let project = ''
@@ -391,7 +373,8 @@ class IdentityManager {
     const ua = this.config.uaOverride
       ? this.config.uaOverride
       : `opencode/latest/${this.config.clientVersion}/cli`
-    const trace = (incomingTraceHeaders(headers) || generateTraceHeaders())
+    // Always mint fresh tracing identifiers so retries and new requests never share client traces.
+    const trace = generateTraceHeaders()
 
     return { root, child, project, ua, client: 'cli', b3: trace.b3, traceparent: trace.traceparent }
   }
@@ -446,11 +429,11 @@ export function buildHarnessPrompt(config) {
     '<env>',
     `  Working directory: ${cwd}`,
     `  Workspace root folder: ${cwd}`,
-    `  Is a git repo: ${config.envIsGitRepo}`,
+    `  Is directory a git repo: ${config.envIsGitRepo}`,
     `  Platform: ${config.envPlatform}`,
     '</env>',
     '',
-    'Prefer /tmp/opencode over generic system temporary directories; it is pre-created and approved for external access.',
+    'Prefer /tmp/opencode over generic system temporary directories such as /tmp; it is pre-created and approved for external access.',
   ].join('\n')
   return `${HARNESS.promptPrefix}${details}\n`
 }
@@ -517,10 +500,7 @@ function requestLooksLikeOpenCode(headers, body, endpoint) {
 }
 
 function hasTools(body) {
-  return Boolean(
-    (Array.isArray(body.tools) && body.tools.length > 0) ||
-      (Array.isArray(body.functions) && body.functions.length > 0),
-  )
+  return Array.isArray(body.tools) && body.tools.length > 0
 }
 
 function isTitleRequest(body, endpoint) {
@@ -756,17 +736,6 @@ function officialResponsesTools() {
 function shapeChatTools(body) {
   const renames = new Map()
   const used = new Set()
-  if (Array.isArray(body.functions) && !Array.isArray(body.tools)) {
-    body.tools = body.functions.map((fn) => ({
-      type: 'function',
-      function: {
-        name: fn.name,
-        description: fn.description || '',
-        parameters: fn.parameters || { type: 'object', properties: {} },
-      },
-    }))
-    delete body.functions
-  }
   if (Array.isArray(body.tools)) {
     for (const tool of body.tools) {
       if (!tool || tool.type !== 'function' || !tool.function || typeof tool.function.name !== 'string') continue
@@ -798,10 +767,6 @@ function shapeChatTools(body) {
           if (wire) call.function.name = wire
         }
       }
-    }
-    if (message.function_call?.name) {
-      const wire = [...renames.entries()].find(([, name]) => name === message.function_call.name)?.[0]
-      if (wire) message.function_call.name = wire
     }
     if (message.role === 'tool' && typeof message.name === 'string') {
       const wire = [...renames.entries()].find(([, name]) => name === message.name)?.[0]
@@ -892,7 +857,6 @@ function transformChatObject(obj, renames) {
           if (call?.function?.name) call.function.name = restoreName(call.function.name, renames)
         }
       }
-      if (message.function_call?.name) message.function_call.name = restoreName(message.function_call.name, renames)
     }
   }
   return obj
@@ -1095,14 +1059,6 @@ function aggregateChatSse(text, requestedModel, renames) {
           if (call.function?.name) entry.function.name = restoreName(call.function.name, renames)
           if (typeof call.function?.arguments === 'string') entry.function.arguments += call.function.arguments
         }
-      }
-      if (delta.function_call) {
-        if (!target.toolCalls.has(0)) {
-          target.toolCalls.set(0, { id: `call_${randomBytes(6).toString('hex')}`, type: 'function', function: { name: '', arguments: '' } })
-        }
-        const entry = target.toolCalls.get(0)
-        if (delta.function_call.name) entry.function.name = restoreName(delta.function_call.name, renames)
-        if (typeof delta.function_call.arguments === 'string') entry.function.arguments += delta.function_call.arguments
       }
       if (choice.finish_reason !== undefined && choice.finish_reason !== null) target.finishReason = choice.finish_reason
     }
@@ -1457,9 +1413,50 @@ export function createHandler(config = loadConfig(), upstreamFetch = fetch, opti
     let identity = identityManager.resolve(incomingHeaders)
     let affinityKey = identity.root
     let attempt = 0
-    const maxAttempts = Math.max(1, config.maxAttempts || 2)
+    // Zero selects an automatic budget that covers every rotation route.
+    const configuredAttempts = Math.max(0, Math.floor(Number(config.maxAttempts) || 0))
+    let routeCapacity = 0
+    if (warpPool && typeof warpPool.routeCapacity === 'function') {
+      try {
+        routeCapacity = Math.max(0, Math.floor(Number(warpPool.routeCapacity()) || 0))
+      } catch {}
+    }
+    const maxAttempts = configuredAttempts > 0 ? configuredAttempts : Math.max(2, routeCapacity)
     const excludeExitIds = []
     let lastErrorResponse = null
+    let shape403Retried = false
+
+    const rotateIdentity = (reason) => {
+      // Retry recovery never leaves a stale session, project, or trace in place.
+      identity = identityManager.resolve(incomingHeaders, { fresh: true })
+      affinityKey = identity.root
+      debugLine(
+        'retrying with fresh identity',
+        `attempt=${attempt + 1}`,
+        `session=${shortSession(affinityKey)}`,
+        `reason=${reason}`,
+      )
+    }
+
+    const buildUpstreamErrorResponse = (response, errorText) => {
+      const headers = new Headers()
+      const upstreamType = response.headers.get('content-type')
+      headers.set('content-type', upstreamType || 'application/json; charset=utf-8')
+      const retryAfter = response.headers.get('retry-after')
+      if (retryAfter) headers.set('retry-after', retryAfter)
+      for (const name of ['x-request-id', 'x-opencode-gate']) {
+        const value = response.headers.get(name)
+        if (value) headers.set(name, value)
+      }
+      return new Response(
+        errorText || JSON.stringify(errorPayload(`Upstream returned HTTP ${response.status}`, 'upstream_error')),
+        {
+          status: response.status,
+          headers,
+        },
+      )
+    }
+
     while (attempt < maxAttempts) {
       const attemptStartedAt = Date.now()
       try {
@@ -1545,46 +1542,49 @@ export function createHandler(config = loadConfig(), upstreamFetch = fetch, opti
           else if (response.status >= 500 && response.status < 600) warpPool.markFailure(exit, `http_${response.status}`)
         }
         rememberError(response.status, errorText)
+        lastErrorResponse = buildUpstreamErrorResponse(response, errorText)
 
         const retryable429 = info.is429Free && config.retryOn429
         const retryable5xx = response.status >= 500 && response.status < 600
-        const shouldRetry = attempt < maxAttempts - 1 && (info.isShape403 || retryable429 || retryable5xx)
+        const retryableShape403 = info.isShape403 && !shape403Retried
+        const shouldRetry = attempt < maxAttempts - 1 && (retryableShape403 || retryable429 || retryable5xx)
         if (shouldRetry) {
+          if (retryableShape403) shape403Retried = true
           attempt += 1
           if (warpPool && exit && (retryable429 || retryable5xx)) excludeExitIds.push(exit.id)
-          if (info.isShape403 || retryable429) {
-            identity = identityManager.resolve(incomingHeaders, { fresh: true })
-            affinityKey = identity.root
-            debugLine('retrying with fresh identity', `attempt=${attempt + 1}`, `session=${shortSession(affinityKey)}`)
-          }
+          rotateIdentity(info.isShape403 ? 'shape403' : retryable429 ? '429' : '5xx')
           await sleep(attempt === 1 ? 120 : 250)
           continue
         }
-
-        const headers = new Headers()
-        const upstreamType = response.headers.get('content-type')
-        headers.set('content-type', upstreamType || 'application/json; charset=utf-8')
-        const retryAfter = response.headers.get('retry-after')
-        if (retryAfter) headers.set('retry-after', retryAfter)
-        for (const name of ['x-request-id', 'x-opencode-gate']) {
-          const value = response.headers.get(name)
-          if (value) headers.set(name, value)
-        }
-        lastErrorResponse = new Response(errorText || JSON.stringify(errorPayload(`Upstream returned HTTP ${response.status}`, 'upstream_error')), {
-          status: response.status,
-          headers,
-        })
         return lastErrorResponse
       } catch (error) {
         if (error.kind === 'warp') {
-          const route = `none(${routeToken(error.reason || 'warp', 32)})`
+          const reason = error.reason || 'warp'
+          const route = `none(${routeToken(reason, 32)})`
           const attemptMs = Date.now() - attemptStartedAt
           requestMeta.route = route
           const retryAfterSec = error.retryAfterMs > 0 ? Math.max(1, Math.ceil(error.retryAfterMs / 1000)) : 0
-          const quotaBlocked = ['session_backoff', 'session_cooldown', 'cooldown', 'excluded'].includes(error.reason)
+          const quotaBlocked = ['session_backoff', 'session_cooldown', 'cooldown', 'excluded'].includes(reason)
           const status = quotaBlocked ? 429 : 503
-          requestMeta.attempts.push({ route, status, error: error.reason || 'warp', ms: attemptMs })
+          requestMeta.attempts.push({ route, status, error: reason, ms: attemptMs })
           debugLine('upstream attempt', `endpoint=${endpoint}`, `attempt=${attempt + 1}`, `route=${route}`, `status=${status}`, `ms=${attemptMs}`)
+
+          const sessionScoped = reason === 'session_backoff' || reason === 'session_cooldown'
+          if (sessionScoped && attempt < maxAttempts - 1) {
+            attempt += 1
+            rotateIdentity(reason)
+            await sleep(150)
+            continue
+          }
+          if (reason === 'excluded' && excludeExitIds.length > 0) {
+            // A new identity can clear session-scoped 429s on routes that were already tried.
+            excludeExitIds.length = 0
+            rotateIdentity(reason)
+            await sleep(120)
+            continue
+          }
+
+          if (lastErrorResponse) return lastErrorResponse
           const type = quotaBlocked ? 'FreeUsageLimitError' : 'WarpUnavailableError'
           const message = quotaBlocked
             ? 'Free usage limit reached on active proxy exits. Retry later.'
@@ -1603,6 +1603,7 @@ export function createHandler(config = loadConfig(), upstreamFetch = fetch, opti
         if (attempt < maxAttempts - 1) {
           attempt += 1
           if (error.exitId) excludeExitIds.push(error.exitId)
+          rotateIdentity(error.kind || 'network')
           await sleep(150)
           continue
         }
@@ -1673,7 +1674,7 @@ export function createHandler(config = loadConfig(), upstreamFetch = fetch, opti
       })
     }
 
-    if (config.clientApiKey && (path === '/v1/models' || path.startsWith('/v1/models/') || path === '/v1/chat/completions' || path === '/v1/responses' || path === '/chat/completions' || path === '/responses')) {
+    if (config.clientApiKey && (path === '/v1/models' || path.startsWith('/v1/models/') || path === '/v1/chat/completions' || path === '/v1/responses')) {
       const authorization = request.headers.get('authorization') || ''
       const bearer = authorization.toLowerCase().startsWith('bearer ') ? authorization.slice(7).trim() : ''
       const apiKey = request.headers.get('x-api-key') || ''
@@ -1682,13 +1683,13 @@ export function createHandler(config = loadConfig(), upstreamFetch = fetch, opti
       }
     }
 
-    if (method === 'GET' && (path === '/v1/models' || path === '/models')) {
+    if (method === 'GET' && path === '/v1/models') {
       const cache = await getModels()
       return jsonResponse({ object: 'list', data: cache.models })
     }
 
-    if (method === 'GET' && (path.startsWith('/v1/models/') || path.startsWith('/models/'))) {
-      const prefix = path.startsWith('/v1/models/') ? '/v1/models/' : '/models/'
+    if (method === 'GET' && path.startsWith('/v1/models/')) {
+      const prefix = '/v1/models/'
       const modelId = decodeURIComponent(path.slice(prefix.length))
       const cache = await getModels()
       const model = cache.models.find((item) => item.id === modelId)
@@ -1696,8 +1697,8 @@ export function createHandler(config = loadConfig(), upstreamFetch = fetch, opti
       return jsonResponse(model)
     }
 
-    const isChat = path === '/v1/chat/completions' || path === '/chat/completions'
-    const isResponses = path === '/v1/responses' || path === '/responses'
+    const isChat = path === '/v1/chat/completions'
+    const isResponses = path === '/v1/responses'
     if (method !== 'POST' || (!isChat && !isResponses)) {
       return errorResponse(404, `Not found: ${method} ${path}`, 'not_found_error')
     }
@@ -1722,7 +1723,7 @@ export function createHandler(config = loadConfig(), upstreamFetch = fetch, opti
       `${method} ${path}`,
       `model=${logPart(body.model)}`,
       `mode=${requestLooksLikeOpenCode(request.headers, body, endpoint) ? 'opencode' : 'generic'}`,
-      `tools=${hasTools(body) ? body.tools?.length || body.functions?.length || 0 : 0}`,
+      `tools=${hasTools(body) ? body.tools?.length || 0 : 0}`,
       `status=${response.status}`,
       `ms=${Date.now() - startedAt}`,
       `route=${requestMeta.route || 'direct'}`,

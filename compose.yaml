@@ -1,7 +1,7 @@
 name: dev3haven-opencode2api
 services:
   opencode2api:
-    image: ghcr.io/dev3haven/opencode2api:2.3.0
+    image: ghcr.io/dev3haven/opencode2api:2.4.0
     restart: unless-stopped
     environment:
       HOST: 0.0.0.0
@@ -43,7 +43,7 @@ services:
     networks:
       - opencode2api-network
   opencode2api-warp:
-    image: ghcr.io/dev3haven/opencode2api:2.3.0
+    image: ghcr.io/dev3haven/opencode2api:2.4.0
     restart: unless-stopped
     environment:
       HOST: 0.0.0.0

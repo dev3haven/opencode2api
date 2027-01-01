@@ -381,7 +381,7 @@ function openCodeRequest(body, headers = {}) {
     headers: {
       'content-type': 'application/json',
       authorization: 'Bearer client-secret',
-      'user-agent': 'opencode/latest/2.6.7/cli',
+      'user-agent': 'opencode/latest/2.7.0/cli',
       'x-opencode-client': 'cli',
       'x-opencode-project': '0123456789abcdef0123456789abcdef01234567',
       ...headers,
@@ -424,7 +424,7 @@ describe('config loading for warp', () => {
     expect(cfg.warp.size).toBe(2)
     expect(cfg.warp.stack).toBe('ipv6')
     expect(cfg.warp.quotaThreshold).toBe(5)
-    expect(cfg.maxAttempts).toBe(2)
+    expect(cfg.maxAttempts).toBe(0)
   })
 
   test('config file enables warp and env overrides take precedence', () => {
@@ -559,24 +559,108 @@ describe('handler integration with a warp pool', () => {
     expect(requestLine).toContain('warp-1(egress=2001:db8::1,loc=US,colo=SJC):429')
   })
 
-  test('blocked warp session returns 429 with retry-after', async () => {
+  test('blocked warp session rotates identity and retries before returning 429', async () => {
+    const sessionKeys = []
     const pool = {
       isReady: () => true,
       getStatus: () => ({ enabled: true, ready: true }),
-      async acquire() { return { exit: null, blocked: true, reason: 'session_backoff', retryAfterMs: 30_000 } },
+      async acquire(sessionKey) {
+        sessionKeys.push(sessionKey)
+        return { exit: null, blocked: true, reason: 'session_backoff', retryAfterMs: 30_000 }
+      },
       markSuccess() {},
       mark429() {},
       markAbuse() {},
       markFailure() {},
       stop() {},
     }
-    const cfg = makeHandlerConfig({ warp: { ...loadConfig({}).warp, enabled: true } })
+    const cfg = makeHandlerConfig({ maxAttempts: 2, warp: { ...loadConfig({}).warp, enabled: true } })
     const handler = createHandler(cfg, async () => sseResponse(), { warpPool: pool, autoStart: false })
     const res = await handler(openCodeRequest(openCodeChatBody()))
     expect(res.status).toBe(429)
     expect(res.headers.get('retry-after')).toBe('30')
     const body = await res.json()
     expect(body.error.type).toBe('FreeUsageLimitError')
+    expect(sessionKeys.length).toBe(2)
+    expect(sessionKeys[0]).not.toBe(sessionKeys[1])
+  })
+
+  test('stale session backoff recovers with a fresh identity on the next acquire', async () => {
+    const exit = { id: 'warp-1', proxyUrl: 'http://127.0.0.1:24555' }
+    const sessionKeys = []
+    let fetchCount = 0
+    const pool = {
+      isReady: () => true,
+      getStatus: () => ({ enabled: true, ready: true }),
+      async acquire(sessionKey) {
+        sessionKeys.push(sessionKey)
+        if (sessionKeys.length === 1) {
+          return { exit: null, blocked: true, reason: 'session_backoff', retryAfterMs: 30_000 }
+        }
+        return { exit, blocked: false }
+      },
+      markSuccess() {},
+      mark429() {},
+      markAbuse() {},
+      markFailure() {},
+      stop() {},
+    }
+    const cfg = makeHandlerConfig({ maxAttempts: 2, warp: { ...loadConfig({}).warp, enabled: true } })
+    const handler = createHandler(
+      cfg,
+      async () => {
+        fetchCount += 1
+        return sseResponse()
+      },
+      { warpPool: pool, autoStart: false },
+    )
+    const res = await handler(openCodeRequest(openCodeChatBody()))
+    expect(res.status).toBe(200)
+    expect(fetchCount).toBe(1)
+    expect(sessionKeys.length).toBe(2)
+    expect(sessionKeys[0]).not.toBe(sessionKeys[1])
+  })
+
+  test('automatic attempt budget follows pool route capacity across all exits', async () => {
+    const exits = ['warp-1', 'warp-2', 'warp-3'].map((id) => ({ id, proxyUrl: `http://127.0.0.1:${24555 + Number(id.slice(-1))}` }))
+    const sessionKeys = []
+    const pool = {
+      isReady: () => true,
+      getStatus: () => ({ enabled: true, ready: true }),
+      routeCapacity: () => 3,
+      async acquire(sessionKey, options) {
+        sessionKeys.push({ sessionKey, exclude: [...(options?.excludeExitIds || [])] })
+        return { exit: exits[sessionKeys.length - 1], blocked: false }
+      },
+      markSuccess() {},
+      mark429() {},
+      markAbuse() {},
+      markFailure() {},
+      stop() {},
+    }
+    let fetchCount = 0
+    const limitError = { type: 'error', error: { type: 'FreeUsageLimitError', message: 'Free usage limit reached' } }
+    const cfg = makeHandlerConfig({ maxAttempts: 0, warp: { ...loadConfig({}).warp, enabled: true } })
+    const handler = createHandler(
+      cfg,
+      async () => {
+        fetchCount += 1
+        return new Response(JSON.stringify(limitError), {
+          status: 429,
+          headers: { 'content-type': 'application/json', 'retry-after': '60' },
+        })
+      },
+      { warpPool: pool, autoStart: false },
+    )
+    const res = await handler(openCodeRequest(openCodeChatBody()))
+    expect(res.status).toBe(429)
+    expect(res.headers.get('retry-after')).toBe('60')
+    expect(await res.json()).toEqual(limitError)
+    expect(fetchCount).toBe(3)
+    expect(sessionKeys.length).toBe(3)
+    expect(new Set(sessionKeys.map((entry) => entry.sessionKey)).size).toBe(3)
+    expect(sessionKeys[1].exclude).toContain('warp-1')
+    expect(sessionKeys[2].exclude).toEqual(['warp-1', 'warp-2'])
   })
 
   test('missing warp exit while pool is empty returns 503 WarpUnavailableError', async () => {

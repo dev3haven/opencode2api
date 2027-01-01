@@ -42,7 +42,7 @@ function openCodeHeaders(extra = {}) {
   const session = generateSessionId()
   return {
     'content-type': 'application/json',
-    'user-agent': 'opencode/latest/2.6.7/desktop',
+    'user-agent': 'opencode/latest/2.7.0/desktop',
     'x-opencode-client': 'desktop',
     'x-opencode-project': '7d589ccb0634d529af2d1e0019d96ece7cd193a0',
     'x-opencode-session': session,
@@ -51,6 +51,21 @@ function openCodeHeaders(extra = {}) {
     'x-session-id': session,
     ...extra,
   }
+}
+
+function expectConsistentSessionHeaders(headers) {
+  expect(headers['x-opencode-session-id']).toBe(headers['x-opencode-session'])
+  expect(headers['x-session-affinity']).toBe(headers['x-opencode-session'])
+  expect(headers['x-session-id']).toBe(headers['x-opencode-session'])
+}
+
+function expectRotatedIdentity(first, second) {
+  expectConsistentSessionHeaders(first)
+  expectConsistentSessionHeaders(second)
+  expect(second['x-opencode-session']).not.toBe(first['x-opencode-session'])
+  expect(second['x-opencode-project']).not.toBe(first['x-opencode-project'])
+  expect(second.traceparent).not.toBe(first.traceparent)
+  expect(second.b3).not.toBe(first.b3)
 }
 
 function openCodeChatBody(overrides = {}) {
@@ -355,7 +370,7 @@ describe('upstream forwarding', () => {
     expect(init.headers['x-opencode-session-id']).toBe(outSession)
     expect(init.headers['x-session-affinity']).toBe(outSession)
     expect(init.headers['x-session-id']).toBe(outSession)
-    expect(init.headers['user-agent']).toBe('opencode/latest/2.6.7/cli')
+    expect(init.headers['user-agent']).toBe('opencode/latest/2.7.0/cli')
     expect(init.headers['x-opencode-client']).toBe('cli')
     expect(init.headers.traceparent).toMatch(/^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/)
     expect(init.headers.b3).toMatch(/^[0-9a-f]{32}-[0-9a-f]{16}-1-[0-9a-f]{16}$/)
@@ -598,8 +613,14 @@ describe('upstream forwarding', () => {
     expect(mock.calls[1].init.headers['x-opencode-project']).toMatch(/^[0-9a-f]{40}$/)
   })
 
-  test('429 FreeUsageLimitError retries once and then passes through with retry-after', async () => {
+  test('429 FreeUsageLimitError retries once rotating every identity field and passes through with retry-after', async () => {
     const limitError = { error: { type: 'FreeUsageLimitError', message: 'Free usage limit reached' } }
+    const traceId = 'a'.repeat(32)
+    const spanId = 'b'.repeat(16)
+    const clientTrace = {
+      traceparent: `00-${traceId}-${spanId}-01`,
+      b3: `${traceId}-${spanId}-1-${spanId}`,
+    }
     const mock = mockFetch(
       () =>
         new Response(JSON.stringify(limitError), {
@@ -608,12 +629,39 @@ describe('upstream forwarding', () => {
         }),
     )
     const handler = createHandler(makeConfig(), mock.fn)
-    const response = await post(handler, '/v1/chat/completions', openCodeChatBody(), openCodeHeaders())
+    const response = await post(handler, '/v1/chat/completions', openCodeChatBody(), openCodeHeaders(clientTrace))
     expect(response.status).toBe(429)
     expect(response.headers.get('retry-after')).toBe('60')
     expect(await response.json()).toEqual(limitError)
     expect(mock.calls).toHaveLength(2)
-    expect(mock.calls[0].init.headers['x-opencode-session']).not.toBe(mock.calls[1].init.headers['x-opencode-session'])
+    const first = mock.calls[0].init.headers
+    const second = mock.calls[1].init.headers
+    expectRotatedIdentity(first, second)
+    expect(first.traceparent).not.toBe(clientTrace.traceparent)
+    expect(first.b3).not.toBe(clientTrace.b3)
+    expect(second.traceparent).not.toBe(clientTrace.traceparent)
+    expect(second.b3).not.toBe(clientTrace.b3)
+  })
+
+  test('sticky mode rotates session, project and trace together on 429 retry', async () => {
+    const limitError = { error: { type: 'FreeUsageLimitError', message: 'Free usage limit reached' } }
+    const mock = mockFetch((call, index) => {
+      if (index === 0) {
+        return new Response(JSON.stringify(limitError), {
+          status: 429,
+          headers: { 'content-type': 'application/json', 'retry-after': '60' },
+        })
+      }
+      return new Response(sse([chatChunk({ role: 'assistant', content: 'ok' }, 'stop'), '[DONE]']), {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream' },
+      })
+    })
+    const handler = createHandler(makeConfig({ sessionMode: 'sticky' }), mock.fn)
+    const response = await post(handler, '/v1/chat/completions', openCodeChatBody(), openCodeHeaders())
+    expect(response.status).toBe(200)
+    expect(mock.calls).toHaveLength(2)
+    expectRotatedIdentity(mock.calls[0].init.headers, mock.calls[1].init.headers)
   })
 
   test('429 retry can be disabled', async () => {
@@ -643,6 +691,7 @@ describe('upstream forwarding', () => {
     const response = await post(handler, '/v1/chat/completions', openCodeChatBody(), openCodeHeaders())
     expect(response.status).toBe(200)
     expect(mock500.calls).toHaveLength(2)
+    expectRotatedIdentity(mock500.calls[0].init.headers, mock500.calls[1].init.headers)
 
     const mockFail = mockFetch(() => {
       throw new Error('connect ECONNREFUSED')
@@ -653,6 +702,7 @@ describe('upstream forwarding', () => {
     const payload = await failed.json()
     expect(payload.error.type).toBe('upstream_error')
     expect(mockFail.calls).toHaveLength(2)
+    expectRotatedIdentity(mockFail.calls[0].init.headers, mockFail.calls[1].init.headers)
   })
 })
 

@@ -409,7 +409,7 @@ describe('WarpPool static FoxyProxy routes', () => {
           headers: {
             'content-type': 'application/json',
             authorization: 'Bearer local',
-            'user-agent': 'opencode/latest/2.6.7/desktop',
+            'user-agent': 'opencode/latest/2.7.0/desktop',
             'x-opencode-client': 'desktop',
             'x-opencode-session': 'ses_00e000000000ABCDEFGHIJKLMN',
             'x-opencode-session-id': 'ses_00e000000000ABCDEFGHIJKLMN',
@@ -473,7 +473,7 @@ describe('WarpPool static FoxyProxy routes', () => {
           method: 'POST',
           headers: {
             'content-type': 'application/json',
-            'user-agent': 'opencode/latest/2.6.7/desktop',
+            'user-agent': 'opencode/latest/2.7.0/desktop',
             'x-opencode-client': 'desktop',
             'x-opencode-session': 'ses_00e000000000ABCDEFGHIJKLMN',
             'x-opencode-session-id': 'ses_00e000000000ABCDEFGHIJKLMN',
@@ -494,6 +494,15 @@ describe('WarpPool static FoxyProxy routes', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+
+  test('routeCapacity counts non-retired static proxy routes', () => {
+    const pool = makeStaticPool([
+      staticExit(1),
+      staticExit(2),
+      staticExit(3, { retired: true }),
+    ])
+    expect(pool.routeCapacity()).toBe(2)
   })
 
   test('handler retries a network-failed proxy route with another route', async () => {
@@ -531,7 +540,7 @@ describe('WarpPool static FoxyProxy routes', () => {
           method: 'POST',
           headers: {
             'content-type': 'application/json',
-            'user-agent': 'opencode/latest/2.6.7/desktop',
+            'user-agent': 'opencode/latest/2.7.0/desktop',
             'x-opencode-client': 'desktop',
             'x-opencode-session': 'ses_00e000000000ABCDEFGHIJKLMN',
             'x-opencode-session-id': 'ses_00e000000000ABCDEFGHIJKLMN',
@@ -550,4 +559,77 @@ describe('WarpPool static FoxyProxy routes', () => {
       rmSync(dir, { recursive: true, force: true })
     }
   })
+
+  test('auto attempts rotate through all 33 FoxyProxy routes and rotate every identity field on repeated 429', async () => {
+    const dir = makeTempDir()
+    try {
+      const file = join(dir, 'foxyproxy.json')
+      const entries = []
+      for (let i = 1; i <= 33; i++) {
+        entries.push(proxyEntry({ title: `route ${i}`, port: 29200 + i }))
+      }
+      writeFileSync(file, foxyDocument(entries))
+      const base = loadConfig({})
+      const config = {
+        ...base,
+        upstreamBase: 'https://upstream.test/v1',
+        minIntervalMs: 0,
+        timeoutMs: 5000,
+        maxAttempts: 0,
+        envCwd: '/root',
+        envPlatform: 'linux',
+        envIsGitRepo: 'no',
+        foxyproxy: { enabled: true, paths: [file], log: false },
+        warp: { ...base.warp, enabled: false, maintenanceMs: 0 },
+      }
+      const seenProxies = []
+      const sessions = new Set()
+      const projects = new Set()
+      const traces = new Set()
+      const limitError = { error: { type: 'FreeUsageLimitError', message: 'Free usage limit reached' } }
+      const upstreamFetch = async (_url, init) => {
+        seenProxies.push(init.proxy)
+        const headers = init.headers
+        sessions.add(headers['x-opencode-session'])
+        projects.add(headers['x-opencode-project'])
+        traces.add(headers.traceparent)
+        expect(headers['x-opencode-session-id']).toBe(headers['x-opencode-session'])
+        expect(headers['x-session-affinity']).toBe(headers['x-opencode-session'])
+        expect(headers['x-session-id']).toBe(headers['x-opencode-session'])
+        return new Response(JSON.stringify(limitError), {
+          status: 429,
+          headers: { 'content-type': 'application/json', 'retry-after': '60' },
+        })
+      }
+      const handler = createHandler(config, upstreamFetch, { autoStart: true })
+      try {
+        const request = new Request('http://127.0.0.1:47821/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            authorization: 'Bearer local',
+            'user-agent': 'opencode/latest/2.7.0/desktop',
+            'x-opencode-client': 'desktop',
+            'x-opencode-session': 'ses_00e000000000ABCDEFGHIJKLMN',
+            'x-opencode-session-id': 'ses_00e000000000ABCDEFGHIJKLMN',
+            'x-opencode-project': 'd'.repeat(40),
+          },
+          body: JSON.stringify(openCodeChatBody()),
+        })
+        const response = await handler(request)
+        expect(response.status).toBe(429)
+        expect(response.headers.get('retry-after')).toBe('60')
+        expect(await response.json()).toEqual(limitError)
+        expect(seenProxies.length).toBe(33)
+        expect(new Set(seenProxies).size).toBe(33)
+        expect(sessions.size).toBe(33)
+        expect(projects.size).toBe(33)
+        expect(traces.size).toBe(33)
+      } finally {
+        handler.stop()
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 30000)
 })
